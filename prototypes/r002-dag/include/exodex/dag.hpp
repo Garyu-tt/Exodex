@@ -130,6 +130,8 @@ struct GraphProjection {
 };
 struct ClaimConflict {
     std::string key;
+    // `targetEvent` is the claim already visible when `sourceEvent` is considered:
+    // a target claim, or an earlier source's claim when two sources disagree.
     EventId targetEvent, sourceEvent;
     std::string targetValue, sourceValue;
 };
@@ -151,6 +153,9 @@ struct JournalError : std::runtime_error {
 struct StoreOptions {
     std::filesystem::path journal; // empty: memory only
     bool fsync{};                  // durability on each accepted record
+    // Test-only fault injection: total journal bytes that writes may reach; a record
+    // crossing the limit is written partially and the write fails.
+    std::optional<std::uint64_t> testWriteLimit;
 };
 
 class Store {
@@ -176,6 +181,9 @@ public:
     std::size_t size() const;
     std::uint64_t digest() const; // deterministic over accepted events and branch heads
     std::size_t recoveredTruncatedBytes() const noexcept { return truncated_; }
+    // After a failed journal write the store refuses further writes (IoError) until
+    // reopened, so it never appends after a partially written record.
+    bool failed() const;
 
 private:
     Result validateLocked(const Event&) const;
@@ -192,6 +200,7 @@ private:
     std::FILE* file_{};
     std::uint64_t fileSize_{};
     std::size_t truncated_{};
+    bool failed_{};
 };
 
 } // namespace exodex::dag

@@ -247,6 +247,11 @@ Result Store::validateLocked(const Event& e) const {
     if (b.archived && e.kind != EventKind::Restore) { r.status = Status::Archived; return r; }
     if (e.kind == EventKind::Merge) {
         if (e.parents.size() < 2) return r;
+        // Every merged source must bring something: a parent already in the target's
+        // history would be a no-op edge.
+        const auto history = reachableLocked(b.head);
+        for (std::size_t i = 1; i < e.parents.size(); ++i)
+            if (history.count(e.parents[i])) return r;
     } else if (e.parents.size() != 1) {
         return r;
     }
@@ -257,7 +262,11 @@ Result Store::validateLocked(const Event& e) const {
     case EventKind::Revert: {
         if (e.refs.empty()) return r;
         const auto history = reachableLocked(b.head);
-        for (const auto& ref : e.refs) if (!history.count(ref)) return r; // only own history
+        for (const auto& ref : e.refs) {
+            if (!history.count(ref)) return r; // only own history
+            // Un-revert semantics are not defined yet; reject instead of guessing.
+            if (events_.at(ref).kind == EventKind::Revert) return r;
+        }
         break;
     }
     case EventKind::CherryPick: {
@@ -304,25 +313,45 @@ Result Store::submit(Event e) {
     std::lock_guard lock(mutex_);
     Result r = validateLocked(e);
     if (r.status != Status::Ok) return r;
+    if (failed_) { r.status = Status::IoError; return r; }
     if (file_) {
         const std::string body = encode(e);
         std::string rec;
         putU32(rec, static_cast<std::uint32_t>(body.size()));
         putU32(rec, crc32(body));
         rec += body;
-        if (std::fwrite(rec.data(), 1, rec.size(), file_) != rec.size() || std::fflush(file_) != 0) {
+        std::size_t toWrite = rec.size();
+        bool injected = false;
+        if (options_.testWriteLimit && fileSize_ + rec.size() > *options_.testWriteLimit) {
+            toWrite = static_cast<std::size_t>(*options_.testWriteLimit > fileSize_ ? *options_.testWriteLimit - fileSize_ : 0);
+            injected = true;
+        }
+        bool ok = std::fwrite(rec.data(), 1, toWrite, file_) == toWrite && std::fflush(file_) == 0 && !injected;
+#if defined(__unix__) || defined(__APPLE__)
+        if (ok && options_.fsync && ::fsync(fileno(file_)) != 0) ok = false;
+#endif
+        if (!ok) {
+            // Never leave a partial record behind live data: cut back to the last
+            // acknowledged record (best effort) and stop accepting writes.
+            failed_ = true;
+            std::fflush(file_);
+#if defined(__unix__) || defined(__APPLE__)
+            if (::ftruncate(fileno(file_), static_cast<off_t>(fileSize_)) != 0) { /* replay truncates a torn tail */ }
+#endif
             r.status = Status::IoError;
             return r;
         }
-#if defined(__unix__) || defined(__APPLE__)
-        if (options_.fsync && ::fsync(fileno(file_)) != 0) { r.status = Status::IoError; return r; }
-#endif
         e.journalOffset = fileSize_;
         fileSize_ += rec.size();
     }
     applyLocked(e);
     r.revision = e.revision;
     return r;
+}
+
+bool Store::failed() const {
+    std::lock_guard lock(mutex_);
+    return failed_;
 }
 
 std::optional<Event> Store::event(const EventId& id) const {

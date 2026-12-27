@@ -18,7 +18,7 @@ no network, no provider). The prototype exists to make the rules below testable;
 | --- | --- | --- |
 | `id` | writer | unique in the store |
 | `conversation`, `branch` | writer | |
-| `parents` | writer | `[]` for Root; `[x]` for Fork (x anywhere in the conversation); `[head]` for ordinary events; `[targetHead, sourceHead...]` for Merge |
+| `parents` | writer | `[]` for Root; `[x]` for Fork (x anywhere in the conversation); `[head]` for ordinary events; `[targetHead, source...]` for Merge |
 | `kind` | writer | Root, Message, Fork, Merge, Checkpoint, Revert, CherryPick, Archive, Restore, Claim |
 | `author` | writer | ParticipantId |
 | `requestId` | writer | idempotency key, unique per author |
@@ -42,10 +42,15 @@ All writes go through one `submit(event)`; operations are event kinds, not separ
 4. `parents[0]` of a non-Root, non-Fork event must be the branch's current head, otherwise `StaleHead`.
    This is the optimistic concurrency rule: concurrent writers re-read the head and retry, no update is lost.
 5. Fork creates a new branch; the parent branch is never mutated by its children.
-6. Merge is a new event on the target; sources keep their heads and full history.
-7. Revert only references events in the branch's own history and deletes nothing.
+6. Merge is a new event on the target; sources keep their heads and full history. Each source parent
+   must not already be in the target's history (no no-op edges). A source parent may be a branch head
+   or an earlier event of that branch ("merge up to here").
+7. Revert only references events in the branch's own history and deletes nothing. Reverting a Revert
+   (un-revert) is rejected until its semantics are agreed.
    CherryPick only references events not yet in the branch's history and keeps provenance in `refs`.
-8. Archive blocks writes except Restore; history stays reachable.
+8. Archive blocks writes except Restore; history stays reachable and can be forked from.
+9. After a failed journal write the store cuts the partial record back and refuses further writes until
+   reopened, so no record is ever appended after a partial one.
 
 Statuses: Ok, Duplicate, IdConflict, UnknownParent, UnknownBranch, BranchExists, StaleHead, Archived,
 Invalid, IoError.

@@ -326,6 +326,60 @@ void testMonotonicRevisionsAndNoParentMutation() {
     CHECK(s.event({"m1"})->sameContent(m1Before));
 }
 
+void testWriteFailureDoesNotPoisonJournal() {
+    const auto path = tempJournal("iofail");
+    std::uintmax_t good = 0;
+    {
+        Store s({path, false});
+        seed(s);
+        good = fs::file_size(path);
+    }
+    {
+        StoreOptions o{path, false};
+        o.testWriteLimit = good + 7; // next record is cut after 7 bytes
+        Store s(o);
+        CHECK(put(s, ev("m3", "main", {"m2"}, EventKind::Message, Human, "lost")) == Status::IoError);
+        CHECK(s.failed());
+        CHECK(!s.event({"m3"}).has_value());
+        CHECK(s.branch({"main"})->head == EventId{"m2"});
+        CHECK(fs::file_size(path) == good); // partial record removed
+        CHECK(put(s, ev("m4", "main", {"m2"}, EventKind::Message, Human, "after failure")) == Status::IoError);
+        CHECK(fs::file_size(path) == good);
+    }
+    {
+        Store s({path, false}); // must open cleanly: no partial frame behind live data
+        CHECK(s.recoveredTruncatedBytes() == 0);
+        CHECK(s.size() == 5);
+        CHECK(put(s, ev("m3", "main", {"m2"}, EventKind::Message, Human, "retry")) == Status::Ok);
+    }
+    {
+        Store s({path, false});
+        CHECK(s.event({"m3"}).has_value() && s.event({"m3"})->payload == "retry");
+    }
+    fs::remove(path);
+}
+
+void testMergeAndRevertEdgeRules() {
+    Store s;
+    seed(s);
+    CHECK(put(s, ev("a1", "branch-a", {"fa"}, EventKind::Message, AgentA)) == Status::Ok);
+    CHECK(put(s, ev("a2", "branch-a", {"a1"}, EventKind::Message, AgentA)) == Status::Ok);
+    // A parent already in the target's history is a no-op edge.
+    CHECK(put(s, ev("mAnc", "main", {"m2", "m1"}, EventKind::Merge, Human)) == Status::Invalid);
+    // Merging up to an intermediate source event is allowed ("merge up to here").
+    CHECK(put(s, ev("mMid", "main", {"m2", "a1"}, EventKind::Merge, Human)) == Status::Ok);
+    CHECK(s.reachable({"mMid"}).count({"a2"}) == 0);
+    auto rv = ev("rv", "main", {"mMid"}, EventKind::Revert, Human);
+    rv.refs = {{"m2"}};
+    CHECK(put(s, rv) == Status::Ok);
+    auto rr = ev("rr", "main", {"rv"}, EventKind::Revert, Human);
+    rr.refs = {{"rv"}};
+    CHECK(put(s, rr) == Status::Invalid); // un-revert not defined yet
+    // An archived branch stays readable and can be forked from.
+    CHECK(put(s, ev("arc", "branch-a", {"a2"}, EventKind::Archive, AgentA)) == Status::Ok);
+    CHECK(put(s, ev("fa2", "branch-a2", {"a2"}, EventKind::Fork, AgentA)) == Status::Ok);
+}
+
 void testProjectionsShareIds() {
     Store s;
     seed(s);
@@ -354,6 +408,8 @@ int main() {
     testProjectionsShareIds();
     testInteriorCorruptionFailsClosed();
     testMonotonicRevisionsAndNoParentMutation();
+    testWriteFailureDoesNotPoisonJournal();
+    testMergeAndRevertEdgeRules();
     std::cout << checks << " checks, " << failures << " failures\n";
     return failures == 0 ? 0 : 1;
 }
