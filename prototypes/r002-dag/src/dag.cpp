@@ -9,7 +9,10 @@
 #include <system_error>
 
 #if defined(__unix__) || defined(__APPLE__)
+#include <fcntl.h>
+#include <sys/file.h>
 #include <unistd.h>
+#define EXODEX_POSIX 1
 #endif
 
 namespace exodex::dag {
@@ -47,7 +50,12 @@ struct Reader {
     }
 };
 
-constexpr std::uint8_t kFormat = 1;
+constexpr std::uint8_t kFormat = 2;
+// Frame: [magic][length][body crc32][header crc32 over the first 12 bytes][body].
+// The header CRC makes the length trustworthy, so an incomplete tail can be told
+// apart from a damaged header or a complete but corrupt record.
+constexpr std::uint32_t kMagic = 0x314A5845u; // "EXJ1"
+constexpr std::size_t kHeader = 16;
 
 std::string encode(const Event& e) {
     std::string out;
@@ -120,6 +128,11 @@ void fnv(std::uint64_t& h, const std::string& s) {
     h ^= 0xff; h *= 1099511628211ull;
 }
 
+bool validKind(EventKind k) {
+    const auto v = static_cast<std::uint8_t>(k);
+    return v >= 1 && v <= 10;
+}
+
 bool significant(EventKind k) { return k != EventKind::Message && k != EventKind::Claim; }
 
 } // namespace
@@ -146,47 +159,91 @@ bool Event::sameContent(const Event& o) const {
            refs == o.refs && claim == o.claim;
 }
 
+static std::string frame(const std::string& body) {
+    std::string rec;
+    putU32(rec, kMagic);
+    putU32(rec, static_cast<std::uint32_t>(body.size()));
+    putU32(rec, crc32(body));
+    putU32(rec, crc32(rec));
+    return rec + body;
+}
+
 Store::Store(StoreOptions options) : options_(std::move(options)) {
     if (options_.journal.empty()) return;
-    std::string bytes;
-    if (std::FILE* in = std::fopen(options_.journal.c_str(), "rb")) {
-        std::array<char, 65536> buf{};
-        std::size_t n;
-        while ((n = std::fread(buf.data(), 1, buf.size(), in)) > 0) bytes.append(buf.data(), n);
-        std::fclose(in);
+#ifndef EXODEX_POSIX
+    throw JournalError("journal: exclusive writer lock requires POSIX in this prototype", 0);
+#else
+    const int fd = ::open(options_.journal.c_str(), O_RDWR | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+    if (fd < 0) throw std::system_error(errno, std::generic_category(), "open journal");
+    // One durable writer per journal: a second handle or process is rejected
+    // before it reads anything, so two writers can never interleave records.
+    if (::flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        ::close(fd);
+        throw JournalError("journal: held by another writer", 0);
     }
-    // Replay through the same validation as live submits.
-    // Only an incomplete or damaged *terminal* frame (a torn final write, never
-    // acknowledged) is truncated. A damaged frame followed by more bytes is interior
-    // corruption, and a checksummed frame that fails validation is a logic or
-    // tampering error: both fail closed without touching the file.
+    auto fail = [&](const std::string& what, std::uint64_t at) {
+        ::close(fd);
+        throw JournalError(what, at);
+    };
+    std::string bytes;
+    {
+        std::array<char, 65536> buf{};
+        ssize_t n;
+        off_t at = 0;
+        while ((n = ::pread(fd, buf.data(), buf.size(), at)) > 0) { bytes.append(buf.data(), static_cast<std::size_t>(n)); at += n; }
+        if (n < 0) fail("journal: read failed", static_cast<std::uint64_t>(at));
+    }
+    // Replay through the same validation as live submits. Only a demonstrably
+    // incomplete tail (partial header, or verified header whose body runs past
+    // end of file) is truncated, after its bytes are preserved as evidence.
+    // A damaged header, a complete record with a bad checksum (anywhere, also the
+    // last one), or a checksummed record that fails validation fail closed and
+    // leave the file untouched. The last case can be repaired only explicitly.
     std::size_t pos = 0;
+    bool cutTail = false;
     while (pos < bytes.size()) {
-        if (bytes.size() - pos < 8) break; // torn header at the end
+        const std::size_t remain = bytes.size() - pos;
+        if (remain < kHeader) { cutTail = true; break; }
         Reader hdr{bytes, pos};
+        const auto magic = hdr.u32();
         const auto len = hdr.u32();
-        const auto crc = hdr.u32();
-        if (bytes.size() - hdr.pos < len) break; // torn body at the end
-        const std::size_t end = hdr.pos + len;
-        const std::string body = bytes.substr(hdr.pos, len);
-        if (crc32(body) != crc) {
-            if (end == bytes.size()) break; // damaged final frame
-            throw JournalError("journal: corrupt record before end of file", pos);
+        const auto bodyCrc = hdr.u32();
+        const auto headCrc = hdr.u32();
+        if (magic != kMagic || crc32(bytes.substr(pos, 12)) != headCrc)
+            fail("journal: damaged record header", pos);
+        if (remain - kHeader < len) { cutTail = true; break; }
+        const std::size_t end = pos + kHeader + len;
+        const std::string body = bytes.substr(pos + kHeader, len);
+        if (crc32(body) != bodyCrc) {
+            if (end == bytes.size() && options_.repairCorruptTail) { cutTail = true; break; }
+            fail("journal: complete record with bad checksum", pos);
         }
         auto e = decode(body);
-        if (!e) throw JournalError("journal: checksummed record does not decode", pos);
+        if (!e) fail("journal: checksummed record does not decode", pos);
         const auto v = validateLocked(*e);
         if (v.status != Status::Ok)
-            throw JournalError(std::string("journal: replayed record rejected: ") + toString(v.status), pos);
+            fail(std::string("journal: replayed record rejected: ") + toString(v.status), pos);
         e->journalOffset = pos;
         applyLocked(*e);
         pos = end;
     }
-    truncated_ = bytes.size() - pos;
-    if (truncated_ > 0) std::filesystem::resize_file(options_.journal, pos);
-    file_ = std::fopen(options_.journal.c_str(), bytes.empty() && pos == 0 ? "wb" : "ab");
-    if (!file_) throw std::system_error(errno, std::generic_category(), "open journal");
+    if (cutTail) {
+        truncated_ = bytes.size() - pos;
+        evidence_ = options_.journal;
+        evidence_ += ".tail-" + std::to_string(pos);
+        {
+            std::FILE* ev = std::fopen(evidence_.c_str(), "wb");
+            const bool ok = ev && std::fwrite(bytes.data() + pos, 1, truncated_, ev) == truncated_ &&
+                            std::fflush(ev) == 0 && ::fsync(fileno(ev)) == 0;
+            if (ev) std::fclose(ev);
+            if (!ok) fail("journal: could not preserve tail evidence; not truncating", pos);
+        }
+        if (::ftruncate(fd, static_cast<off_t>(pos)) != 0) fail("journal: truncate failed", pos);
+    }
+    file_ = ::fdopen(fd, "ab");
+    if (!file_) fail("journal: fdopen failed", pos);
     fileSize_ = pos;
+#endif
 }
 
 Store::~Store() {
@@ -197,6 +254,7 @@ Result Store::validateLocked(const Event& e) const {
     Result r{Status::Invalid, e.id, 0};
     if (e.id.empty() || e.conversation.empty() || e.branch.empty() || e.author.empty() || e.requestId.empty())
         return r;
+    if (!validKind(e.kind)) return r; // same domain as decode() and replay
     if (auto it = events_.find(e.id); it != events_.end()) {
         r.status = it->second.sameContent(e) ? Status::Duplicate : Status::IdConflict;
         r.revision = it->second.revision;
@@ -315,11 +373,7 @@ Result Store::submit(Event e) {
     if (r.status != Status::Ok) return r;
     if (failed_) { r.status = Status::IoError; return r; }
     if (file_) {
-        const std::string body = encode(e);
-        std::string rec;
-        putU32(rec, static_cast<std::uint32_t>(body.size()));
-        putU32(rec, crc32(body));
-        rec += body;
+        const std::string rec = frame(encode(e));
         std::size_t toWrite = rec.size();
         bool injected = false;
         if (options_.testWriteLimit && fileSize_ + rec.size() > *options_.testWriteLimit) {
@@ -327,7 +381,7 @@ Result Store::submit(Event e) {
             injected = true;
         }
         bool ok = std::fwrite(rec.data(), 1, toWrite, file_) == toWrite && std::fflush(file_) == 0 && !injected;
-#if defined(__unix__) || defined(__APPLE__)
+#ifdef EXODEX_POSIX
         if (ok && options_.fsync && ::fsync(fileno(file_)) != 0) ok = false;
 #endif
         if (!ok) {
@@ -335,7 +389,7 @@ Result Store::submit(Event e) {
             // acknowledged record (best effort) and stop accepting writes.
             failed_ = true;
             std::fflush(file_);
-#if defined(__unix__) || defined(__APPLE__)
+#ifdef EXODEX_POSIX
             if (::ftruncate(fileno(file_), static_cast<off_t>(fileSize_)) != 0) { /* replay truncates a torn tail */ }
 #endif
             r.status = Status::IoError;
@@ -440,17 +494,23 @@ std::vector<EventId> Store::onlyIn(const BranchId& a, const BranchId& b) const {
     return out;
 }
 
-MergePreview Store::previewMerge(const BranchId& target, const std::vector<BranchId>& sources) const {
+MergePreview Store::previewMerge(const BranchId& target, const EventId& expectedHead,
+                                 const std::vector<EventId>& sources) const {
     std::lock_guard lock(mutex_);
     MergePreview m;
+    m.targetHead = expectedHead;
+    m.sources = sources;
     auto it = branches_.find(target);
-    if (it == branches_.end()) return m;
+    if (it == branches_.end()) { m.status = Status::UnknownBranch; return m; }
+    if (it->second.head != expectedHead) { m.status = Status::StaleHead; return m; }
+    if (sources.empty()) return m;
     const auto targetSet = reachableLocked(it->second.head);
     std::set<EventId> sourceSet;
     for (const auto& s : sources) {
-        auto sit = branches_.find(s);
-        if (sit == branches_.end()) continue;
-        const auto r = reachableLocked(sit->second.head);
+        auto e = events_.find(s);
+        if (e == events_.end()) { m.status = Status::UnknownParent; return m; }
+        if (e->second.conversation != it->second.conversation || targetSet.count(s)) return m;
+        const auto r = reachableLocked(s);
         sourceSet.insert(r.begin(), r.end());
     }
     auto revertedIn = [&](const std::set<EventId>& set) {
@@ -483,6 +543,7 @@ MergePreview Store::previewMerge(const BranchId& target, const std::vector<Branc
             visible[e.claim->key] = id; // conflicts between sources are reported too
         }
     }
+    m.status = Status::Ok;
     return m;
 }
 

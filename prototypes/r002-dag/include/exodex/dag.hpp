@@ -136,6 +136,11 @@ struct ClaimConflict {
     std::string targetValue, sourceValue;
 };
 struct MergePreview {
+    // Ok, StaleHead (target head moved), UnknownBranch, UnknownParent or Invalid
+    // (a source event is outside the conversation or already in the target).
+    Status status{Status::Invalid};
+    EventId targetHead;               // the exact head this preview is bound to
+    std::vector<EventId> sources;     // the exact source events a Merge must name
     std::vector<EventId> additions;       // events in sources not reachable from target
     std::vector<ClaimConflict> conflicts; // semantic, independent of any file/Git conflict
     std::vector<EventId> unverifiedClaims;
@@ -153,6 +158,9 @@ struct JournalError : std::runtime_error {
 struct StoreOptions {
     std::filesystem::path journal; // empty: memory only
     bool fsync{};                  // durability on each accepted record
+    // Explicit operator repair: a complete but corrupt *final* record is moved to
+    // an evidence file and truncated instead of failing closed. Off by default.
+    bool repairCorruptTail{};
     // Test-only fault injection: total journal bytes that writes may reach; a record
     // crossing the limit is written partially and the write fails.
     std::optional<std::uint64_t> testWriteLimit;
@@ -176,11 +184,16 @@ public:
     std::set<EventId> reachable(const EventId& head) const;
     // Compare: events reachable from a but not from b.
     std::vector<EventId> onlyIn(const BranchId& a, const BranchId& b) const;
-    MergePreview previewMerge(const BranchId& target, const std::vector<BranchId>& sources) const;
+    // Bound to an exact target head and exact source events, the same IDs a Merge
+    // event must carry; a preview for a moved head reports StaleHead.
+    MergePreview previewMerge(const BranchId& target, const EventId& expectedHead,
+                              const std::vector<EventId>& sources) const;
 
     std::size_t size() const;
     std::uint64_t digest() const; // deterministic over accepted events and branch heads
     std::size_t recoveredTruncatedBytes() const noexcept { return truncated_; }
+    // Where truncated bytes were preserved before truncation (empty if none).
+    const std::filesystem::path& recoveryEvidence() const noexcept { return evidence_; }
     // After a failed journal write the store refuses further writes (IoError) until
     // reopened, so it never appends after a partially written record.
     bool failed() const;
@@ -200,6 +213,7 @@ private:
     std::FILE* file_{};
     std::uint64_t fileSize_{};
     std::size_t truncated_{};
+    std::filesystem::path evidence_;
     bool failed_{};
 };
 

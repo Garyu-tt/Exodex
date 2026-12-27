@@ -57,12 +57,21 @@ Invalid, IoError.
 
 ## 4. Persistence
 
-- Append-only journal: `[u32 length][u32 crc32][record]`, little endian, versioned record format.
-- A write becomes visible only after its record is written and flushed (optional `fsync` per record).
-- Startup replays records through the same validation as live writes.
-- Only an incomplete or damaged **terminal** frame (torn final write, never acknowledged) is truncated.
-- A damaged frame followed by more data (interior corruption), or a checksummed record that fails
-  decoding or validation, **fails closed**: the store refuses to open and the file is not modified.
+- One durable writer per journal: the store takes an exclusive, non-blocking lock before reading;
+  a second handle or process is rejected (`JournalError`). In-process threads share one store.
+  POSIX `flock` in this prototype; other platforms refuse to open a journal until a lock exists there.
+- Append-only journal, frame `[magic][length][body crc32][header crc32][record]`, little endian,
+  versioned record format. The header CRC makes the length trustworthy.
+- A write becomes visible only after its frame is written and flushed (optional `fsync` per record).
+  After a failed write the partial frame is cut back and the store refuses writes until reopened.
+- Startup replays records through the same validation as live writes, and `submit` checks the same
+  domain (for example the event kind range), so nothing is accepted that replay would reject.
+- Only a **demonstrably incomplete tail** (partial header, or verified header whose body runs past the
+  end of the file) is truncated, after its bytes are preserved in an evidence file.
+- A damaged header anywhere, a complete record with a bad checksum (also the final one: a bad CRC is
+  not proof of an unacknowledged write), or a checksummed record that fails decoding or validation
+  **fail closed**: the store refuses to open and the file is not modified. A damaged final record can
+  be removed only by explicit operator repair (`repairCorruptTail`), which also preserves evidence.
 - Replay is deterministic: the same journal gives the same digest.
 - Snapshots and compaction are later work and must preserve IDs, revisions and provenance.
 
@@ -75,14 +84,19 @@ Invalid, IoError.
   Restore); message chains are collapsed into edges. This is a plain structure; the ExoUI
   `GraphDocument` adapter is a consumer-side projection and the domain model does not depend on ExoUI.
 - **Compare**: events reachable from branch A but not from branch B.
-- **Merge preview**: additions from sources, semantic conflicts (same claim key, different value,
-  against the target or between sources), unverified claims. Independent of any file or Git conflict.
-  A conversation merge never touches Git.
+- **Merge preview**: bound to the exact target head and the exact source event IDs that the Merge event
+  must carry (a moved head reports `StaleHead`). Lists additions from sources, semantic conflicts (same
+  claim key, different value, against the target or between sources) and unverified claims.
+  Independent of any file or Git conflict. A conversation merge never touches Git.
 
 ## 6. To agree with other lanes before broad implementation
 
 - **#1 (interface/ExoUI)**: projection shapes above; which kinds count as "significant" at normal zoom;
   whether Graph needs layered DAG layout from ExoUI (candidate generic ExoUI enhancement, coordinated separately).
+  From the #1 review (PR #8): a coherent read snapshot token shared by tree, chat and graph; a paged
+  timeline with a logical cursor (physical offsets never become cursors); the source event ID kept behind
+  every collapsed node and edge, with typed relations and conflict references on the consumer side;
+  navigable provenance for merged source-only history beyond first-parent chat; no client-side ACL inference.
 - **#4 (communication)**: ParticipantId format and lifetime; whether the message envelope from #4 wraps
   this event or references it by ID; idempotency key scope (per author vs per request channel).
 - **#5 (tasks/automation)**: task result events and their IDs as fork/merge sources.

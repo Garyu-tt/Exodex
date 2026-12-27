@@ -14,6 +14,9 @@
 #include <thread>
 #include <vector>
 
+#include <sys/wait.h>
+#include <unistd.h>
+
 using namespace exodex::dag;
 namespace fs = std::filesystem;
 
@@ -97,7 +100,11 @@ void testMergeRetainsSourcesAndReportsConflicts() {
     CHECK(put(s, claim("ca", "branch-a", "fa", AgentA, "build.status", "green", true)) == Status::Ok);
     CHECK(put(s, claim("cb", "branch-b", "fb", AgentB, "build.status", "red", false)) == Status::Ok);
     CHECK(put(s, claim("cm", "main", "m2", Human, "design.choice", "dag-journal", true)) == Status::Ok);
-    const auto preview = s.previewMerge({"main"}, {{"branch-a"}, {"branch-b"}});
+    const auto preview = s.previewMerge({"main"}, {"cm"}, {{"ca"}, {"cb"}});
+    CHECK(preview.status == Status::Ok);
+    CHECK(s.previewMerge({"main"}, {"m2"}, {{"ca"}}).status == Status::StaleHead); // bound to exact head
+    CHECK(s.previewMerge({"main"}, {"cm"}, {{"m1"}}).status == Status::Invalid);   // already in target
+    CHECK(s.previewMerge({"main"}, {"cm"}, {{"nope"}}).status == Status::UnknownParent);
     CHECK(preview.additions.size() == 4); // fa, fb, ca, cb
     CHECK(preview.conflicts.size() == 1);
     CHECK(preview.conflicts.size() == 1 && preview.conflicts[0].key == "build.status");
@@ -237,6 +244,8 @@ void testCrashReplayIdempotency() {
         Store s({path, true});
         CHECK(s.recoveredTruncatedBytes() == 10);
         CHECK(fs::file_size(path) == cleanSize);
+        CHECK(fs::exists(s.recoveryEvidence()) && fs::file_size(s.recoveryEvidence()) == 10);
+        fs::remove(s.recoveryEvidence());
         CHECK(s.digest() == digest); // deterministic replay
         // Client retries the last request after the crash: no duplicate record.
         CHECK(put(s, ev("m3", "main", {"m2"}, EventKind::Message, Human, "before crash")) == Status::Duplicate);
@@ -244,8 +253,8 @@ void testCrashReplayIdempotency() {
         CHECK(put(s, ev("m4", "main", {"m3"}, EventKind::Message, Human, "after crash")) == Status::Ok);
         digest = s.digest();
     }
-    // Bit rot inside the last record's payload: still decodable, so only the CRC
-    // can reject it. The record is truncated and earlier state stays intact.
+    // Bit rot inside the last, complete, acknowledged record: a bad checksum is not
+    // proof of an unacknowledged write, so open fails closed and the file is kept.
     {
         std::string bytes;
         {
@@ -258,18 +267,37 @@ void testCrashReplayIdempotency() {
         f.seekp(static_cast<std::streamoff>(at));
         f.put('A');
     }
-    {
+    const auto damagedSize = fs::file_size(path);
+    bool threw = false;
+    try {
         Store s({path, true});
+    } catch (const JournalError&) {
+        threw = true;
+    }
+    CHECK(threw);
+    CHECK(fs::file_size(path) == damagedSize);
+    // Explicit operator repair moves the damaged final record to an evidence file.
+    {
+        StoreOptions o{path, true};
+        o.repairCorruptTail = true;
+        Store s(o);
         CHECK(s.recoveredTruncatedBytes() > 0);
+        CHECK(fs::exists(s.recoveryEvidence()));
+        CHECK(fs::file_size(s.recoveryEvidence()) == s.recoveredTruncatedBytes());
         CHECK(!s.event({"m4"}).has_value());
         CHECK(s.event({"m3"}).has_value());
         CHECK(s.branch({"main"})->head == EventId{"m3"});
+        fs::remove(s.recoveryEvidence());
     }
     {
-        Store x({path, true});
-        Store y({path, true});
-        CHECK(x.digest() == y.digest()); // two replays of the same journal agree
-        CHECK(x.digest() != digest);     // m4 was not acknowledged as durable after corruption
+        std::uint64_t first = 0;
+        {
+            Store x({path, true});
+            first = x.digest();
+        }
+        Store y({path, true});           // one writer at a time: replays run in sequence
+        CHECK(y.digest() == first);      // two replays of the same journal agree
+        CHECK(first != digest);          // m4 was removed by the explicit repair above
     }
     fs::remove(path);
 }
@@ -380,6 +408,103 @@ void testMergeAndRevertEdgeRules() {
     CHECK(put(s, ev("fa2", "branch-a2", {"a2"}, EventKind::Fork, AgentA)) == Status::Ok);
 }
 
+void testDamagedLengthFailsClosed() {
+    // Interior header damage: the length of m1 is overwritten. The header CRC makes
+    // this detectable, so nothing is truncated (an out-of-range length is not a torn tail).
+    const auto path = tempJournal("length");
+    std::uint64_t m1Offset = 0;
+    {
+        Store s({path, true});
+        CHECK(put(s, ev("root", "main", {}, EventKind::Root, Human)) == Status::Ok);
+        CHECK(put(s, ev("m1", "main", {"root"}, EventKind::Message, Human, "one")) == Status::Ok);
+        CHECK(put(s, ev("m2", "main", {"m1"}, EventKind::Message, Human, "two")) == Status::Ok);
+        m1Offset = s.event({"m1"})->journalOffset;
+    }
+    const auto size = fs::file_size(path);
+    {
+        std::fstream f(path, std::ios::binary | std::ios::in | std::ios::out);
+        f.seekp(static_cast<std::streamoff>(m1Offset + 4));
+        const char ff[] = {'\xff', '\xff', '\xff', '\xff'};
+        f.write(ff, 4);
+    }
+    bool threw = false;
+    try {
+        Store s({path, true});
+    } catch (const JournalError& e) {
+        threw = true;
+        CHECK(e.offset == m1Offset);
+    }
+    CHECK(threw);
+    CHECK(fs::file_size(path) == size);
+    fs::remove(path);
+}
+
+void testTornBodyIsTruncatedWithEvidence() {
+    const auto path = tempJournal("tornbody");
+    std::uint64_t m3Offset = 0;
+    {
+        Store s({path, true});
+        seed(s);
+        CHECK(put(s, ev("m3", "main", {"m2"}, EventKind::Message, Human, "partially written")) == Status::Ok);
+        m3Offset = s.event({"m3"})->journalOffset;
+    }
+    fs::resize_file(path, m3Offset + 16 + 5); // verified header, body cut short
+    Store s({path, true});
+    CHECK(s.recoveredTruncatedBytes() == 21);
+    CHECK(fs::file_size(path) == m3Offset);
+    CHECK(!s.event({"m3"}).has_value() && s.size() == 5);
+    CHECK(fs::exists(s.recoveryEvidence()));
+    fs::remove(s.recoveryEvidence());
+    fs::remove(path);
+}
+
+void testSingleWriterAcrossHandlesAndProcesses() {
+    const auto path = tempJournal("writer");
+    {
+        Store first({path, false});
+        seed(first);
+        bool threw = false;
+        try {
+            Store second({path, false});
+        } catch (const JournalError&) {
+            threw = true;
+        }
+        CHECK(threw); // second handle in the same process
+        std::fflush(nullptr);
+        const pid_t child = ::fork();
+        if (child == 0) {
+            try {
+                Store other({path, false});
+                std::_Exit(0); // opened: lock not enforced across processes
+            } catch (const JournalError&) {
+                std::_Exit(3);
+            } catch (...) {
+                std::_Exit(4);
+            }
+        }
+        int status = 0;
+        ::waitpid(child, &status, 0);
+        CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 3);
+        CHECK(put(first, ev("m3", "main", {"m2"}, EventKind::Message, Human)) == Status::Ok);
+    }
+    Store after({path, false}); // lock released when the first writer closed
+    CHECK(after.size() == 6);
+    fs::remove(path);
+}
+
+void testEventKindDomainAtSubmit() {
+    const auto path = tempJournal("kind");
+    Store s({path, false});
+    seed(s);
+    const auto size = fs::file_size(path);
+    auto bad = ev("bad", "main", {"m2"}, static_cast<EventKind>(255), Human);
+    CHECK(put(s, bad) == Status::Invalid);
+    auto zero = ev("zero", "main", {"m2"}, static_cast<EventKind>(0), Human);
+    CHECK(put(s, zero) == Status::Invalid);
+    CHECK(fs::file_size(path) == size); // nothing written
+    fs::remove(path);
+}
+
 void testProjectionsShareIds() {
     Store s;
     seed(s);
@@ -410,6 +535,10 @@ int main() {
     testMonotonicRevisionsAndNoParentMutation();
     testWriteFailureDoesNotPoisonJournal();
     testMergeAndRevertEdgeRules();
+    testDamagedLengthFailsClosed();
+    testTornBodyIsTruncatedWithEvidence();
+    testSingleWriterAcrossHandlesAndProcesses();
+    testEventKindDomainAtSubmit();
     std::cout << checks << " checks, " << failures << " failures\n";
     return failures == 0 ? 0 : 1;
 }
