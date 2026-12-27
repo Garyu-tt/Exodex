@@ -155,22 +155,32 @@ Store::Store(StoreOptions options) : options_(std::move(options)) {
         while ((n = std::fread(buf.data(), 1, buf.size(), in)) > 0) bytes.append(buf.data(), n);
         std::fclose(in);
     }
-    // Replay through the same validation as live submits. Stop at the first torn,
-    // corrupt or invalid record and truncate the tail: nothing after it was acknowledged.
+    // Replay through the same validation as live submits.
+    // Only an incomplete or damaged *terminal* frame (a torn final write, never
+    // acknowledged) is truncated. A damaged frame followed by more bytes is interior
+    // corruption, and a checksummed frame that fails validation is a logic or
+    // tampering error: both fail closed without touching the file.
     std::size_t pos = 0;
-    while (bytes.size() - pos >= 8) {
+    while (pos < bytes.size()) {
+        if (bytes.size() - pos < 8) break; // torn header at the end
         Reader hdr{bytes, pos};
         const auto len = hdr.u32();
         const auto crc = hdr.u32();
-        if (bytes.size() - hdr.pos < len) break;
+        if (bytes.size() - hdr.pos < len) break; // torn body at the end
+        const std::size_t end = hdr.pos + len;
         const std::string body = bytes.substr(hdr.pos, len);
-        if (crc32(body) != crc) break;
+        if (crc32(body) != crc) {
+            if (end == bytes.size()) break; // damaged final frame
+            throw JournalError("journal: corrupt record before end of file", pos);
+        }
         auto e = decode(body);
-        if (!e) break;
-        if (validateLocked(*e).status != Status::Ok) break;
+        if (!e) throw JournalError("journal: checksummed record does not decode", pos);
+        const auto v = validateLocked(*e);
+        if (v.status != Status::Ok)
+            throw JournalError(std::string("journal: replayed record rejected: ") + toString(v.status), pos);
         e->journalOffset = pos;
         applyLocked(*e);
-        pos = hdr.pos + len;
+        pos = end;
     }
     truncated_ = bytes.size() - pos;
     if (truncated_ > 0) std::filesystem::resize_file(options_.journal, pos);

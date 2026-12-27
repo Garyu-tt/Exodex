@@ -274,6 +274,58 @@ void testCrashReplayIdempotency() {
     fs::remove(path);
 }
 
+void testInteriorCorruptionFailsClosed() {
+    const auto path = tempJournal("interior");
+    {
+        Store s({path, false});
+        seed(s);
+        CHECK(put(s, ev("m3", "main", {"m2"}, EventKind::Message, Human, "middle record")) == Status::Ok);
+        CHECK(put(s, ev("m4", "main", {"m3"}, EventKind::Message, Human, "acknowledged later")) == Status::Ok);
+    }
+    const auto size = fs::file_size(path);
+    {
+        std::string bytes;
+        {
+            std::ifstream in(path, std::ios::binary);
+            bytes.assign(std::istreambuf_iterator<char>(in), {});
+        }
+        const auto at = bytes.find("middle record");
+        CHECK(at != std::string::npos);
+        std::fstream f(path, std::ios::binary | std::ios::in | std::ios::out);
+        f.seekp(static_cast<std::streamoff>(at));
+        f.put('M');
+    }
+    bool threw = false;
+    try {
+        Store s({path, false});
+    } catch (const JournalError& e) {
+        threw = true;
+        CHECK(e.offset > 0);
+    }
+    CHECK(threw);
+    CHECK(fs::file_size(path) == size); // acknowledged m4 not truncated away
+    fs::remove(path);
+}
+
+void testMonotonicRevisionsAndNoParentMutation() {
+    Store s;
+    seed(s);
+    const auto mainBefore = *s.branch({"main"});
+    const auto m1Before = *s.event({"m1"});
+    std::uint64_t last = s.branch({"branch-a"})->revision;
+    EventId head{"fa"};
+    for (int i = 0; i < 20; ++i) {
+        auto e = ev("ra" + std::to_string(i), "branch-a", {head.value}, EventKind::Message, AgentA);
+        const auto r = s.submit(e);
+        CHECK(r.status == Status::Ok && r.revision == last + 1);
+        last = r.revision;
+        head = e.id;
+    }
+    CHECK(s.branch({"main"})->head == mainBefore.head);
+    CHECK(s.branch({"main"})->revision == mainBefore.revision);
+    CHECK(s.event({"m1"})->sameContent(m1Before));
+}
+
 void testProjectionsShareIds() {
     Store s;
     seed(s);
@@ -300,6 +352,8 @@ int main() {
     testConcurrentAppendNoLostUpdates();
     testCrashReplayIdempotency();
     testProjectionsShareIds();
+    testInteriorCorruptionFailsClosed();
+    testMonotonicRevisionsAndNoParentMutation();
     std::cout << checks << " checks, " << failures << " failures\n";
     return failures == 0 ? 0 : 1;
 }

@@ -13,6 +13,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -136,6 +137,15 @@ struct MergePreview {
     std::vector<EventId> additions;       // events in sources not reachable from target
     std::vector<ClaimConflict> conflicts; // semantic, independent of any file/Git conflict
     std::vector<EventId> unverifiedClaims;
+};
+
+// Thrown when a journal cannot be replayed safely: a corrupt or invalid record is
+// followed by more data (interior corruption) or a checksummed record fails
+// validation. The file is left untouched; nothing is truncated or rewritten.
+struct JournalError : std::runtime_error {
+    JournalError(const std::string& what, std::uint64_t offset)
+        : std::runtime_error(what), offset(offset) {}
+    std::uint64_t offset;
 };
 
 struct StoreOptions {

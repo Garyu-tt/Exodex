@@ -54,8 +54,10 @@ Invalid, IoError.
 
 - Append-only journal: `[u32 length][u32 crc32][record]`, little endian, versioned record format.
 - A write becomes visible only after its record is written and flushed (optional `fsync` per record).
-- Startup replays records through the same validation as live writes. The first torn, corrupt or
-  invalid record ends the replay and the tail is truncated: nothing after it was acknowledged.
+- Startup replays records through the same validation as live writes.
+- Only an incomplete or damaged **terminal** frame (torn final write, never acknowledged) is truncated.
+- A damaged frame followed by more data (interior corruption), or a checksummed record that fails
+  decoding or validation, **fails closed**: the store refuses to open and the file is not modified.
 - Replay is deterministic: the same journal gives the same digest.
 - Snapshots and compaction are later work and must preserve IDs, revisions and provenance.
 

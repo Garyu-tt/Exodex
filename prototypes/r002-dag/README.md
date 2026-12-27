@@ -11,5 +11,6 @@ ctest --test-dir build --output-on-failure
 
 Tests (issue #3 acceptance): two independent forks, multi-parent merge retaining sources, cycle and
 reference rejection, idempotent retries, stale-head rejection, concurrent append without lost updates
-(8 threads × 200 appends), torn-write and CRC-corruption recovery with deterministic replay,
+(8 threads × 200 appends), torn terminal write and damaged final frame truncated, interior corruption fails closed without
+truncation, deterministic replay, monotonic per-branch revisions without parent mutation,
 revert/cherry-pick/archive/restore, and one ID visible in explorer, chat and graph projections.
