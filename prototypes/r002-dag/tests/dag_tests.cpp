@@ -505,6 +505,39 @@ void testEventKindDomainAtSubmit() {
     fs::remove(path);
 }
 
+void testEvidenceIsNeverOverwritten() {
+    const auto path = tempJournal("evidence");
+    {
+        Store s({path, false});
+        seed(s);
+    }
+    auto appendTail = [&](const std::string& text) {
+        std::ofstream out(path, std::ios::binary | std::ios::app);
+        out << text;
+    };
+    auto readAll = [](const fs::path& p) {
+        std::ifstream in(p, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    fs::path first, second;
+    appendTail("FIRST-TORN");
+    {
+        Store s({path, false});
+        first = s.recoveryEvidence();
+    }
+    appendTail("SECOND"); // a second torn tail at the same offset
+    {
+        Store s({path, false});
+        second = s.recoveryEvidence();
+    }
+    CHECK(first != second);
+    CHECK(readAll(first) == "FIRST-TORN");
+    CHECK(readAll(second) == "SECOND");
+    fs::remove(first);
+    fs::remove(second);
+    fs::remove(path);
+}
+
 void testProjectionsShareIds() {
     Store s;
     seed(s);
@@ -539,6 +572,7 @@ int main() {
     testTornBodyIsTruncatedWithEvidence();
     testSingleWriterAcrossHandlesAndProcesses();
     testEventKindDomainAtSubmit();
+    testEvidenceIsNeverOverwritten();
     std::cout << checks << " checks, " << failures << " failures\n";
     return failures == 0 ? 0 : 1;
 }

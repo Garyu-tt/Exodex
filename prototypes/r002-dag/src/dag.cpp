@@ -229,15 +229,25 @@ Store::Store(StoreOptions options) : options_(std::move(options)) {
     }
     if (cutTail) {
         truncated_ = bytes.size() - pos;
-        evidence_ = options_.journal;
-        evidence_ += ".tail-" + std::to_string(pos);
-        {
-            std::FILE* ev = std::fopen(evidence_.c_str(), "wb");
-            const bool ok = ev && std::fwrite(bytes.data() + pos, 1, truncated_, ev) == truncated_ &&
-                            std::fflush(ev) == 0 && ::fsync(fileno(ev)) == 0;
-            if (ev) std::fclose(ev);
-            if (!ok) fail("journal: could not preserve tail evidence; not truncating", pos);
+        // Never overwrite earlier evidence: a later tail at the same offset gets
+        // a new name (O_EXCL), so every truncated byte stays recoverable.
+        int evfd = -1;
+        for (int n = 0; n < 1000 && evfd < 0; ++n) {
+            evidence_ = options_.journal;
+            evidence_ += ".tail-" + std::to_string(pos) + (n ? "." + std::to_string(n) : std::string{});
+            evfd = ::open(evidence_.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+            if (evfd < 0 && errno != EEXIST) break;
         }
+        if (evfd < 0) fail("journal: could not create tail evidence; not truncating", pos);
+        std::size_t written = 0;
+        while (written < truncated_) {
+            const auto n = ::write(evfd, bytes.data() + pos + written, truncated_ - written);
+            if (n <= 0) break;
+            written += static_cast<std::size_t>(n);
+        }
+        const bool ok = written == truncated_ && ::fsync(evfd) == 0;
+        ::close(evfd);
+        if (!ok) fail("journal: could not preserve tail evidence; not truncating", pos);
         if (::ftruncate(fd, static_cast<off_t>(pos)) != 0) fail("journal: truncate failed", pos);
     }
     file_ = ::fdopen(fd, "ab");
