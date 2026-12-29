@@ -1,5 +1,7 @@
 use std::{env, fs::{self, OpenOptions}, io::{Read, Write}, process::ExitCode};
 
+mod registry;
+
 type Result<T> = std::result::Result<T, String>;
 const MAX_BYTES: usize = 65_536;
 const MAX_BUDGET: usize = 20_000;
@@ -146,7 +148,20 @@ fn run(args: &[String]) -> Result<()> {
             println!("{}", apply(&ops, input));
             Ok(())
         }
-        _ => Err("usage: exodex-cognitive-compiler compile SPEC ABILITY | apply ABILITY INPUT".into()),
+        [cmd, spec, dir] if cmd == "learn" => {
+            let r = registry::learn(&read_bounded(spec)?, std::path::Path::new(dir))?;
+            println!("id={} reused={} searched={} inspected={} provider_calls=0", r.id, r.reused, r.searched, r.inspected);
+            Ok(())
+        }
+        [cmd, dir, id, input] if cmd == "recall" => {
+            println!("{}", registry::recall(std::path::Path::new(dir), id, input)?);
+            Ok(())
+        }
+        [cmd, dir, id] if cmd == "describe" => {
+            println!("{}", registry::describe(std::path::Path::new(dir), id)?);
+            Ok(())
+        }
+        _ => Err("usage: exodex-cognitive-compiler compile SPEC ABILITY | apply ABILITY INPUT | learn SPEC REGISTRY | recall REGISTRY ID INPUT | describe REGISTRY ID".into()),
     }
 }
 fn main() -> ExitCode {

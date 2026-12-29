@@ -30,3 +30,26 @@ Use a new output path each time; compilation refuses to overwrite an existing ab
 4. Permit sandboxed external evaluators only after separate security and budget design.
 
 This is isolated from R001/R002 and uses no ExoUI or private source.
+
+## R004: persistent transfer between tasks
+
+```sh
+cargo run --offline -- learn examples/log-key.tsv /tmp/exodex-registry
+# Use the printed ID:
+cargo run --offline -- describe /tmp/exodex-registry ID
+cargo run --offline -- recall /tmp/exodex-registry ID ' ERROR:  Disk   Full '
+```
+
+A new specification first looks for exact qualified records, then tries compatible
+existing abilities against its own training examples. The first matching
+candidate is checked once on the new holdout; failure stops, not adaptive
+selection against holdout. Only if no training match exists does synthesis run.
+Reuse and synthesis share the candidate budget. The transfer test uses different
+examples and a budget of one: one old ability is inspected, zero new candidates
+are synthesized. Records carry their exact original specification, operation
+sequence and provenance ID. Stable FNV-1a identifiers are noncryptographic;
+files are revalidated and collisions rejected, not treated as signatures.
+Publication uses an exclusive temporary file and no-overwrite hard link.
+Use a private trusted local directory with synthetic/nonsecret examples only.
+Concurrent capacity enforcement, directory fsync, authentic signatures,
+encrypted memory, and integration with Noosphere are not implemented.
