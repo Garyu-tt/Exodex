@@ -146,9 +146,27 @@ fn parse_batch(text: &str, total: usize) -> Result<Vec<&str>> {
     if declared > total { return Err("declared task budgets exceed batch budget".into()); }
     Ok(specs)
 }
+fn native_input()->Result<String>{
+    let mut bytes=vec![];
+    std::io::stdin().take((MAX_BYTES+1) as u64).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
+    if bytes.len()>MAX_BYTES{return Err("native input exceeds byte budget".into())}
+    String::from_utf8(bytes).map_err(|_|"native input is not UTF-8".into())
+}
 fn run(args: &[String]) -> Result<()> {
     match args {
-        [] => viewer::serve(disk::default_root()?,true),
+        [] => Err("Launch the native Exodex host, or use an explicit CLI command. disk-serve is a legacy diagnostic.".into()),
+        [cmd, root] if cmd == "disk-native-state" => {
+            print!("{}",disk::native_state(std::path::Path::new(root))?);Ok(())
+        }
+        [cmd, root] if cmd == "disk-native-message" => {
+            println!("{}",disk::message(std::path::Path::new(root),&native_input()?)?);Ok(())
+        }
+        [cmd, root] if cmd == "disk-native-command" => {
+            println!("{}",disk::enqueue(std::path::Path::new(root),&native_input()?)?);Ok(())
+        }
+        [cmd, root] if cmd == "disk-native-provider" => {
+            disk::configure_provider(std::path::Path::new(root),&native_input()?)
+        }
         [cmd, root] if cmd == "disk-serve" => viewer::serve(std::path::PathBuf::from(root),false),
         [cmd, root] if cmd == "disk-init" => disk::init(std::path::Path::new(root)),
         [cmd, root, model] if cmd == "disk-provider" => disk::configure_provider(std::path::Path::new(root),model),
@@ -266,7 +284,7 @@ fn run(args: &[String]) -> Result<()> {
             println!("{}", registry::describe(std::path::Path::new(dir), id)?);
             Ok(())
         }
-        _ => Err("usage: exodex-cognitive-compiler compile SPEC ABILITY | apply ABILITY INPUT | learn SPEC REGISTRY | recall REGISTRY ID INPUT | describe REGISTRY ID | batch MANIFEST REGISTRY TOTAL_BUDGET | request TASK | accept TASK PROPOSAL REGISTRY | benchmark NEW_DIRECTORY | context SOURCE BYTES QUERY PINS | page SOURCE ID START END BYTES | context-bench | bundle MANIFEST BYTES QUERY | bundle-page MANIFEST ALIAS ID START END BYTES | bundle-bench | session MANIFEST TOTAL_BYTES | session-bench | autotrain PLAN REGISTRY TOTAL_BUDGET | autotrain-demo REGISTRY | autotrain-bench NEW_DIRECTORY | status REGISTRY | disk-init ROOT | disk-serve ROOT | disk-status ROOT | disk-message ROOT TEXT_FILE | disk-command ROOT COMMAND_FILE | disk-pump ROOT | disk-provider ROOT MODEL".into()),
+        _ => Err("usage: exodex-cognitive-compiler compile SPEC ABILITY | apply ABILITY INPUT | learn SPEC REGISTRY | recall REGISTRY ID INPUT | describe REGISTRY ID | batch MANIFEST REGISTRY TOTAL_BUDGET | request TASK | accept TASK PROPOSAL REGISTRY | benchmark NEW_DIRECTORY | context SOURCE BYTES QUERY PINS | page SOURCE ID START END BYTES | context-bench | bundle MANIFEST BYTES QUERY | bundle-page MANIFEST ALIAS ID START END BYTES | bundle-bench | session MANIFEST TOTAL_BYTES | session-bench | autotrain PLAN REGISTRY TOTAL_BUDGET | autotrain-demo REGISTRY | autotrain-bench NEW_DIRECTORY | status REGISTRY | disk-init ROOT | disk-serve ROOT | disk-status ROOT | disk-message ROOT TEXT_FILE | disk-command ROOT COMMAND_FILE | disk-pump ROOT | disk-provider ROOT MODEL | disk-native-state ROOT | disk-native-message ROOT | disk-native-command ROOT | disk-native-provider ROOT".into()),
     }
 }
 fn main() -> ExitCode {
@@ -316,3 +334,4 @@ mod tests {
         assert!(compile(&s).unwrap_err().contains("exhausted"));
     }
 }
+

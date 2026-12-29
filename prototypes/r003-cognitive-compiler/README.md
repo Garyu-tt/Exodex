@@ -263,9 +263,9 @@ No new ExoUI shell or provider is introduced. R001/R002 remain untouched.
 
 ## R011: local ExoDisk and agent mailbox
 
-The release binary can be double-clicked. It uses
+Historical R011 behavior (superseded by R014): the release binary could be double-clicked. It used
 `%USERPROFILE%\Exodex\Exodex.exodisk` on Windows or
-`$HOME/Exodex/Exodex.exodisk` on other systems and opens a browser dashboard
+`$HOME/Exodex/Exodex.exodisk` on other systems and opened a browser dashboard
 on a randomly allocated **loopback-only** port. ExoDisk is a directory-backed
 logical file system, not a kernel filesystem or mounted virtual block device.
 Back it up with the application stopped. No administrator rights, autostart
@@ -282,7 +282,7 @@ is not an encryption or adversarial filesystem boundary. No garbage collection
 or crash-durability guarantee beyond the publication protocol. The worker
 claims each command before execution and never automatically retries a claim;
 a stale worker.lock requires operator inspection before recovery. Close the
-EXE to stop the viewer and worker. No background service is installed.
+legacy diagnostic viewer to stop its worker. No background service is installed.
 
 ```
 Exodex.exe disk-init ROOT
@@ -382,3 +382,48 @@ when a completed turn reports usage, its token counters. They do not
 publish a reply or skill. This is a fail-closed application acceptance gate,
 not an OS sandbox or proof that a provider's internals have no other tools.
 No failed command is retried automatically.
+
+## R014: native ExoUI consumer
+
+`native/` is a C++20 Windows application consuming the separately authorized
+ExoUI 0.2 Widgets and Win32 installed package (integration candidate
+`09c3abd4ce470fc8b1204d856c7a49240a53d714`). No private framework sources,
+headers, built framework or linked GUI artifacts belong in the public repository
+or its public artifacts. No webview, HTML renderer or listening socket is used
+by this host. The earlier browser viewer remains accessible **only** via the
+explicit legacy diagnostic command `disk-serve ROOT`.
+
+Build in an authorized Windows environment with the installed ExoUI package:
+```powershell
+cargo build --release --offline
+cmake -S native -B native-build -DCMAKE_PREFIX_PATH=C:/path/to/installed/ExoUI
+cmake --build native-build --config Release
+Copy-Item target/release/exodex-cognitive-compiler.exe native-build/Release/Exodex-core.exe
+ctest --test-dir native-build -C Release --output-on-failure
+Start-Process -Wait -PassThru native-build/Release/Exodex.exe -ArgumentList @('--smoke', "$env:TEMP\Exodex-native-fresh")
+```
+
+Launch `Exodex.exe` beside `Exodex-core.exe`. The default disk stays at
+`%USERPROFILE%\Exodex\Exodex.exodisk`; `--disk DIRECTORY` explicitly selects
+another disk. The standalone Rust core is still std-only and does not open a
+browser on an empty argument list. No existing disk migration is required.
+Close the native window to stop polling and dispatch of new work; an already
+claimed command may finish in its child process. A stale claim is not retried.
+Do not run the legacy viewer and native UI concurrently during a release switch.
+
+Five roots: Home (mailbox, explicit Codex reply and qualify); Agents (provider
+status); Projects (qualified ability registry); Automations (bounded demo,
+specification preparation, command receipts); Settings (disk and model ID).
+The native UI queries `disk-native-state ROOT`, with a versioned wire format
+and hex UTF-8 fields. Writes use `disk-native-message ROOT`,
+`disk-native-command ROOT`, and `disk-native-provider ROOT` with bounded
+UTF-8 stdin. The Rust implementation validates every command at its existing
+execution boundary. A separately scheduled `disk-pump ROOT` consumes only
+already-queued commands with the same no-replay rule. UI polling does not
+automatically invoke a provider. The existing assistant/agent command
+interface continues to operate against the same directory and disk format.
+
+The headless native smoke exercises the real core process, persists a message
+and qualified abilities, and composes all five actual ExoUI surfaces; it is
+not a physical GPU screenshot or live model integration test.
+

@@ -250,12 +250,60 @@ pub(super) fn state(root:&Path)->Result<String>{
     Ok(format!(r#"{{"schema":"EXODEX-DISK-1","root":{},"provider_model":{provider},"registry":{},"messages":[{}],"commands":[{}],"worker_locked":{}}}"#,json(&root.to_string_lossy()),registry::status(&root.join("registry"))?,messages.join(","),commands.join(","),root.join("worker.lock").exists()))
 }
 
+
+/** Versioned native-host wire format. Fields are hexadecimal UTF-8; the UI
+ * has no access to arbitrary disk paths, raw task holdouts or provider secrets. */
+fn native_row(out:&mut String,kind:&str,fields:&[&str]){
+    use std::fmt::Write as _;
+    out.push_str(kind);
+    for field in fields {
+        out.push('\t');
+        for b in field.as_bytes(){write!(out,"{b:02x}").expect("write to String");}
+    }
+    out.push('\n');
+}
+pub(super) fn native_state(root:&Path)->Result<String>{
+    init(root)?;
+    let mut out=String::from("EXODEX-NATIVE-1\n");
+    let model=selected_model(root)?.unwrap_or_default();
+    native_row(&mut out,"disk",&[&root.to_string_lossy(),&model,if root.join("worker.lock").exists(){"locked"}else{"idle"}]);
+    for (key,ops,origin) in registry::native_records(&root.join("registry"))?{
+        native_row(&mut out,"ability",&[&key,&ops,&origin]);
+    }
+    for key in list(root,"inbox")?{
+        let text=read(&path(root,"inbox",&key)?,MSG_MAX)?;
+        let p=path(root,"outbox",&key)?;
+        let (status,answer)=if p.exists(){("answered",read(&p,REPLY_MAX)?)}else{("pending",String::new())};
+        let task=if path(root,"specs",&key)?.exists(){"task"}else{"message"};
+        native_row(&mut out,"message",&[&key,&text,status,&answer,task]);
+    }
+    for key in list(root,"commands")?{
+        let raw=read(&path(root,"commands",&key)?,MAX_BYTES)?;
+        let kind=raw.lines().nth(1).unwrap_or("invalid").split('\t').next().unwrap_or("invalid");
+        let p=path(root,"receipts",&key)?;
+        let (status,note)=if p.exists(){let s=read(&p,MAX_BYTES)?;let (a,b)=s.split_once('\n').ok_or("bad receipt")?;(a.to_string(),b.to_string())}
+        else if path(root,"claims",&key)?.exists(){("claimed".into(),"Execution started; never retried automatically".into())}
+        else{("queued".into(),String::new())};
+        native_row(&mut out,"command",&[&key,kind,&status,&note]);
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests{
     use super::*;
     struct Scratch(PathBuf);
     impl Scratch{fn new()->Self{Self(env::temp_dir().join(format!("exodisk-{}",id())))}}
     impl Drop for Scratch{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+    #[test]fn native_wire_roundtrip_fields(){
+        let d=Scratch::new();let key=message(&d.0,"你好\t\nα").unwrap();
+        enqueue(&d.0,&format!("{MAGIC}reply\t{key}\n\nOK")).unwrap();pump(&d.0).unwrap();
+        let wire=native_state(&d.0).unwrap();
+        assert!(wire.starts_with("EXODEX-NATIVE-1\n"));
+        assert!(wire.contains("\te4bda0e5a5bd090aceb1\t616e737765726564\t4f4b\t6d657373616765\n"));
+        assert_eq!(wire.lines().filter(|l|l.starts_with("message\t")).count(),1);
+        assert_eq!(wire.lines().filter(|l|l.starts_with("command\t")).count(),1);
+    }
     #[test]fn message_reply_and_replay(){
         let d=Scratch::new();
         let key=message(&d.0,"hello \"ξ\"").unwrap();
@@ -311,3 +359,4 @@ mod tests{
     }
 
 }
+

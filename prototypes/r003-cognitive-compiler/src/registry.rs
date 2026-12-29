@@ -181,6 +181,9 @@ pub(super) fn describe(dir: &Path, id: &str) -> Result<String> {
 
 // Read-only typed object contract for the existing Frontear engine. All
 // interpolated strings are constrained by the validated registry grammar.
+pub(super) fn native_records(dir:&Path)->Result<Vec<(String,String,String)>>{
+    Ok(all(dir)?.into_iter().map(|r|(r.id,r.ops.iter().map(|o|o.name()).collect::<Vec<_>>().join(","),r.origin)).collect())
+}
 pub(super) fn status(dir: &Path) -> Result<String> {
     let records = all(dir)?;
     let mut items = vec![format!(r#"{{"id":"registry-count","tag":"metrics","priority":1,"uses":0,"value":{}}}"#, records.len())];
@@ -256,3 +259,4 @@ mod tests {
         assert!(all(&d.0).is_err());
     }
 }
+

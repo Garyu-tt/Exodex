@@ -60,3 +60,34 @@ finally:
     except subprocess.TimeoutExpired:
         proc.kill()
         proc.communicate()
+
+# Native host path uses the same records with no listener or browser.
+native_root = root.with_name(root.name + "-native")
+def native(verb, data=None, ok=True):
+    result = subprocess.run([str(binary), verb, str(native_root)], input=data.encode("utf-8") if data is not None else None,
+                            capture_output=True, timeout=20)
+    assert (result.returncode == 0) == ok, result.stderr
+    return result.stdout.decode("utf-8")
+m = native("disk-native-message", "Привет\tξ\n世界").strip()
+native("disk-native-command", "EXODEX-COMMAND-1\nreply\t"+m+"\n\nconfirmed")
+native("disk-native-command", "EXODEX-COMMAND-1\ndemo\n\n")
+assert "processed=true" in native("disk-pump")
+assert "processed=true" in native("disk-pump")
+assert "processed=false" in native("disk-pump")
+native("disk-native-command", "EXODEX-COMMAND-1\nshell\n\ncalc", ok=False)
+native("disk-native-message", "x"*65537, ok=False)
+def read_wire():
+    lines = native("disk-native-state").splitlines()
+    assert lines.pop(0) == "EXODEX-NATIVE-1"
+    rows = []
+    for line in lines:
+        kind, *encoded = line.split("\t")
+        rows.append((kind, *[bytes.fromhex(x).decode("utf-8") for x in encoded]))
+    return rows
+rows = read_wire()
+assert [r for r in rows if r[0]=="message"] == [("message",m,"Привет\tξ\n世界","answered","confirmed","message")]
+assert len([r for r in rows if r[0]=="ability"]) == 2
+assert all(r[3] == "ok" for r in rows if r[0]=="command")
+assert read_wire() == rows
+print("native_ipc stdin=PASS unicode=PASS bounded=PASS receipts=PASS restart=PASS provider_calls=0")
+
