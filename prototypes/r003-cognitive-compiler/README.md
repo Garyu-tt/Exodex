@@ -107,3 +107,28 @@ against that oracle, then reports candidate counts and wall-clock timings
 informational; counts measure candidate evaluation, not saved LLM calls.
 The fixture is public and contains step labels, not private log contents.
 No production integration, direct LLM baseline, or token/cost claim yet.
+
+## R007: virtual context and exact on-demand paging
+
+```sh
+cargo run --offline -- context src/registry.rs 2048 'budget inspected' -
+# Mandatory source line ranges, if known, use e.g. 1-3,9 instead of -.
+# Obtain the snapshot ID from the header of the packed result.
+cargo run --offline -- page src/registry.rs SNAPSHOT_ID 1 10 2048
+cargo run --release --offline -- context-bench
+```
+
+The packer ranks exact lexical matches and preserves mandatory lines first.
+Every result is labelled with its original line number and a source fingerprint.
+Paging rejects stale source fingerprints; mandatory ranges and explicit pages
+fail if the complete records exceed budget. Budgets count actual UTF-8 output
+bytes, including addresses/header, not estimated provider tokens. Source data
+stays outside the model until selected. No LLM calls. FNV-1a is an accidental
+change detector, not a cryptographic authenticity guarantee; use an authorized,
+trusted local workspace with nonsecret inputs. Lines are logical UTF-8 lines
+(CRLF normalized by Rust lines); this is not general lossless whole-file compression.
+Selection is lexical, not semantic; optional relevant lines may be omitted
+when budget is insufficient. No automatic prompt-cache or model-window control.
+The benchmark uses the real registry source and three declared budget-control
+anchors, plus exact page recovery, and measures byte reduction/anchor recall,
+not LLM task success.

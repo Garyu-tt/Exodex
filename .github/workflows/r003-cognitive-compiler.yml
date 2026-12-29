@@ -28,3 +28,4 @@ jobs:
           ! grep -q 'Cache  Miss' "$RUNNER_TEMP/provider-request"
           cargo run --offline -- accept examples/log-key.tsv examples/manual-proposal.tsv "$RUNNER_TEMP/provider-registry"
       - run: cargo run --release --offline -- benchmark "$RUNNER_TEMP/exodex-bench"
+      - run: cargo run --release --offline -- context-bench

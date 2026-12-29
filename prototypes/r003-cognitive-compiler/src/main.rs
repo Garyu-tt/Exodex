@@ -3,6 +3,7 @@ use std::{env, fs::{self, OpenOptions}, io::{Read, Write}, process::ExitCode};
 mod registry;
 mod protocol;
 mod benchmark;
+mod context;
 
 type Result<T> = std::result::Result<T, String>;
 const MAX_BYTES: usize = 65_536;
@@ -163,6 +164,22 @@ fn run(args: &[String]) -> Result<()> {
             println!("id={} reused={} searched={} inspected={} composed={} provider_calls=0", r.id, r.reused, r.searched, r.inspected, r.composed);
             Ok(())
         }
+        [cmd, source, limit, query, pins] if cmd == "context" => {
+            let budget = limit.parse().map_err(|_| "invalid byte budget")?;
+            print!("{}", context::pack(&context::read_source(source)?, query, pins, budget)?);
+            Ok(())
+        }
+        [cmd, source, id, start, end, limit] if cmd == "page" => {
+            let start = start.parse().map_err(|_| "invalid start")?;
+            let end = end.parse().map_err(|_| "invalid end")?;
+            let budget = limit.parse().map_err(|_| "invalid byte budget")?;
+            print!("{}", context::page(&context::read_source(source)?, id, start, end, budget)?);
+            Ok(())
+        }
+        [cmd] if cmd == "context-bench" => {
+            println!("{}", context::bench()?);
+            Ok(())
+        }
         [cmd, task] if cmd == "request" => {
             print!("{}", protocol::request(&read_bounded(task)?)?);
             Ok(())
@@ -195,7 +212,7 @@ fn run(args: &[String]) -> Result<()> {
             println!("{}", registry::describe(std::path::Path::new(dir), id)?);
             Ok(())
         }
-        _ => Err("usage: exodex-cognitive-compiler compile SPEC ABILITY | apply ABILITY INPUT | learn SPEC REGISTRY | recall REGISTRY ID INPUT | describe REGISTRY ID | batch MANIFEST REGISTRY TOTAL_BUDGET | request TASK | accept TASK PROPOSAL REGISTRY | benchmark NEW_DIRECTORY".into()),
+        _ => Err("usage: exodex-cognitive-compiler compile SPEC ABILITY | apply ABILITY INPUT | learn SPEC REGISTRY | recall REGISTRY ID INPUT | describe REGISTRY ID | batch MANIFEST REGISTRY TOTAL_BUDGET | request TASK | accept TASK PROPOSAL REGISTRY | benchmark NEW_DIRECTORY | context SOURCE BYTES QUERY PINS | page SOURCE ID START END BYTES | context-bench".into()),
     }
 }
 fn main() -> ExitCode {
