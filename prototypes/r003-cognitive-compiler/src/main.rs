@@ -188,6 +188,14 @@ fn run(args: &[String]) -> Result<()> {
             print!("{}", context::bundle_page(manifest, alias, id, start, end, budget)?);
             Ok(())
         }
+        [cmd, manifest, limit] if cmd == "session" => {
+            let budget = limit.parse().map_err(|_| "invalid byte budget")?;
+            context::session_cli(manifest, budget)
+        }
+        [cmd] if cmd == "session-bench" => {
+            println!("{}", context::session_bench()?);
+            Ok(())
+        }
         [cmd] if cmd == "bundle-bench" => {
             println!("{}", context::bundle_bench()?);
             Ok(())
@@ -228,7 +236,7 @@ fn run(args: &[String]) -> Result<()> {
             println!("{}", registry::describe(std::path::Path::new(dir), id)?);
             Ok(())
         }
-        _ => Err("usage: exodex-cognitive-compiler compile SPEC ABILITY | apply ABILITY INPUT | learn SPEC REGISTRY | recall REGISTRY ID INPUT | describe REGISTRY ID | batch MANIFEST REGISTRY TOTAL_BUDGET | request TASK | accept TASK PROPOSAL REGISTRY | benchmark NEW_DIRECTORY | context SOURCE BYTES QUERY PINS | page SOURCE ID START END BYTES | context-bench | bundle MANIFEST BYTES QUERY | bundle-page MANIFEST ALIAS ID START END BYTES | bundle-bench".into()),
+        _ => Err("usage: exodex-cognitive-compiler compile SPEC ABILITY | apply ABILITY INPUT | learn SPEC REGISTRY | recall REGISTRY ID INPUT | describe REGISTRY ID | batch MANIFEST REGISTRY TOTAL_BUDGET | request TASK | accept TASK PROPOSAL REGISTRY | benchmark NEW_DIRECTORY | context SOURCE BYTES QUERY PINS | page SOURCE ID START END BYTES | context-bench | bundle MANIFEST BYTES QUERY | bundle-page MANIFEST ALIAS ID START END BYTES | bundle-bench | session MANIFEST TOTAL_BYTES | session-bench".into()),
     }
 }
 fn main() -> ExitCode {

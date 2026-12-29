@@ -31,3 +31,11 @@ jobs:
       - run: cargo run --release --offline -- context-bench
       - run: cargo run --release --offline -- bundle-bench
       - run: cargo run --offline -- bundle examples/context-manifest.tsv 4096 'budget inspected proposal authorized depth scope batch'
+      - run: cargo run --release --offline -- session-bench
+      - run: |
+          printf 'find\t2048\tbudget inspected\nfind\t2048\tbudget inspected\n' |
+            cargo run --offline --quiet -- session examples/context-manifest.tsv 8192 > "$RUNNER_TEMP/session-output"
+          test "$(wc -c < "$RUNNER_TEMP/session-output")" -le 8192
+          test "$(grep -c '^EXODEX-DELTA-1$' "$RUNNER_TEMP/session-output")" = 2
+          test "$(grep '^@' "$RUNNER_TEMP/session-output" | cut -f1 | sort | uniq -d | wc -l)" = 0
+          grep -q '^@' "$RUNNER_TEMP/session-output"

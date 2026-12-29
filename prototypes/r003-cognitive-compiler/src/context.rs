@@ -313,3 +313,7 @@ mod bundle_tests {
     }
     #[test] fn ranked_real_corpus() { assert!(bundle_bench().unwrap().contains("ranked_recall=5/5")); }
 }
+
+#[path = "session.rs"]
+mod session;
+pub(super) use session::{session_bench, session_cli};

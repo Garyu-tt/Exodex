@@ -153,3 +153,47 @@ compression or model KV-cache manipulation. No automatic model call.
 The three-file real-code benchmark compares five predetermined source anchors
 with a naive prefix baseline under the same 4096-byte budget and separately
 checks address recovery. The result is lexical anchor recall, not an LLM score.
+
+
+## R009: bounded context sessions
+
+```sh
+# Type requests on stdin, using literal tab separators; EOF closes the session.
+cargo run --offline -- session examples/context-manifest.tsv 8192
+# Or reproducible searches in a single session:
+printf 'find\t2048\tbudget inspected\nfind\t2048\tbudget inspected\n' |
+  cargo run --offline --quiet -- session examples/context-manifest.tsv 8192
+cargo run --release --offline -- session-bench
+```
+
+The opening frame gives source aliases, snapshot IDs, source sizes and mandatory
+pins. Requests are TSV: `find<TAB>BYTES<TAB>QUERY` for ranked unseen lexical
+matches, or `page<TAB>ALIAS<TAB>ID<TAB>START<TAB>END` for an inclusive
+address range (max 256 logical lines). All frames end with an exact END line.
+A repeated page or search may emit an empty delta frame. The session never
+re-emits an alias/line location, even across pins, searches and overlapping
+pages; distinct addresses with identical text are not conflated. A requester
+must retain earlier frames to reconstruct all retrieved context. Search is
+best effort and can omit lines that do not fit; pages and opening pins are
+all-or-nothing. An invalid request terminates the CLI with nonzero status;
+a smaller page can be chosen before sending it. The in-memory state is
+not durable across process restarts.
+
+The shared budget counts **all stdout UTF-8 bytes** including the opening
+directory, pins, addresses and empty-response framing. Up to 64 requests,
+each at most 1024 input bytes including its newline, and the R008 corpus
+limits apply. Every request reopens the operator-selected manifest files
+and compares their exact bytes against its original bounded snapshots before
+returning any delta, including replays. Change detection is at read time,
+not an atomic filesystem snapshot or authentication boundary; only trusted,
+authorized, nonsecret local files are supported. No further paths can be
+selected through stdin. This deliberately trades bounded local I/O and memory
+for a small, reproducible output stream.
+
+The benchmark reads actual registry, protocol and runtime source windows around
+three declared budget/authorization anchors. It runs the same nine overlapping
+page requests with and without re-emitting earlier addresses, verifies exact
+union coverage, checks cumulative byte accounting, and reports the measured
+bytes for identical addressed records and framing. This is not a measurement
+of LLM input tokens, provider billing, context-window space or prompt-cache
+reuse. There is no provider call or automatic model integration.
