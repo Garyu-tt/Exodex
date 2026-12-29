@@ -4,6 +4,7 @@ mod registry;
 mod protocol;
 mod benchmark;
 mod context;
+mod autopilot;
 
 type Result<T> = std::result::Result<T, String>;
 const MAX_BYTES: usize = 65_536;
@@ -204,6 +205,16 @@ fn run(args: &[String]) -> Result<()> {
             println!("{}", context::bench()?);
             Ok(())
         }
+        [cmd, plan, dir, total] if cmd == "autotrain" => {
+            let budget = total.parse().map_err(|_| "invalid autotrain budget")?;
+            autopilot::train(&read_bounded(plan)?,std::path::Path::new(dir),budget)
+        }
+        [cmd, dir] if cmd == "autotrain-demo" => autopilot::demo(std::path::Path::new(dir)),
+        [cmd, dir] if cmd == "autotrain-bench" => autopilot::bench(std::path::Path::new(dir)),
+        [cmd, dir] if cmd == "status" => {
+            println!("{}",registry::status(std::path::Path::new(dir))?);
+            Ok(())
+        }
         [cmd, task] if cmd == "request" => {
             print!("{}", protocol::request(&read_bounded(task)?)?);
             Ok(())
@@ -236,7 +247,7 @@ fn run(args: &[String]) -> Result<()> {
             println!("{}", registry::describe(std::path::Path::new(dir), id)?);
             Ok(())
         }
-        _ => Err("usage: exodex-cognitive-compiler compile SPEC ABILITY | apply ABILITY INPUT | learn SPEC REGISTRY | recall REGISTRY ID INPUT | describe REGISTRY ID | batch MANIFEST REGISTRY TOTAL_BUDGET | request TASK | accept TASK PROPOSAL REGISTRY | benchmark NEW_DIRECTORY | context SOURCE BYTES QUERY PINS | page SOURCE ID START END BYTES | context-bench | bundle MANIFEST BYTES QUERY | bundle-page MANIFEST ALIAS ID START END BYTES | bundle-bench | session MANIFEST TOTAL_BYTES | session-bench".into()),
+        _ => Err("usage: exodex-cognitive-compiler compile SPEC ABILITY | apply ABILITY INPUT | learn SPEC REGISTRY | recall REGISTRY ID INPUT | describe REGISTRY ID | batch MANIFEST REGISTRY TOTAL_BUDGET | request TASK | accept TASK PROPOSAL REGISTRY | benchmark NEW_DIRECTORY | context SOURCE BYTES QUERY PINS | page SOURCE ID START END BYTES | context-bench | bundle MANIFEST BYTES QUERY | bundle-page MANIFEST ALIAS ID START END BYTES | bundle-bench | session MANIFEST TOTAL_BYTES | session-bench | autotrain PLAN REGISTRY TOTAL_BUDGET | autotrain-demo REGISTRY | autotrain-bench NEW_DIRECTORY | status REGISTRY".into()),
     }
 }
 fn main() -> ExitCode {

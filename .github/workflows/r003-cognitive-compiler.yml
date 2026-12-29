@@ -39,3 +39,55 @@ jobs:
           test "$(grep -c '^EXODEX-DELTA-1$' "$RUNNER_TEMP/session-output")" = 2
           test "$(grep '^@' "$RUNNER_TEMP/session-output" | cut -f1 | sort | uniq -d | wc -l)" = 0
           grep -q '^@' "$RUNNER_TEMP/session-output"
+      - run: cargo run --release --offline -- autotrain-bench "$RUNNER_TEMP/autotrain-bench"
+      - run: |
+          cargo build --release --offline
+          target/release/exodex-cognitive-compiler autotrain-demo "$RUNNER_TEMP/autotrain-state" | tee "$RUNNER_TEMP/autotrain-first"
+          target/release/exodex-cognitive-compiler autotrain-demo "$RUNNER_TEMP/autotrain-state" | tee "$RUNNER_TEMP/autotrain-restart"
+          grep -Eq '^autotrain tasks=2 reused=2 new=0 candidates=0 ' "$RUNNER_TEMP/autotrain-restart"
+          target/release/exodex-cognitive-compiler status "$RUNNER_TEMP/autotrain-state" > "$RUNNER_TEMP/exodex-status.json"
+      - uses: actions/checkout@v4
+        with:
+          repository: Garyu-tt/Frontear
+          ref: 7c81719a023a091aa9fe73d9a84a7896ae2d220a
+          path: _frontear
+          persist-credentials: false
+      - run: |
+          node scripts/frontear-bridge.mjs "$GITHUB_WORKSPACE/_frontear" "$RUNNER_TEMP/exodex-status.json" | tee "$RUNNER_TEMP/exodex-layout.json"
+          node -e 'const l=require(process.argv[1]); if(l.fixes!==0 || l.items.length!==3 || l.layout.length!==3) process.exit(1)' "$RUNNER_TEMP/exodex-layout.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exodex-cognitive-compiler-linux-x64
+          path: |
+            prototypes/r003-cognitive-compiler/target/release/exodex-cognitive-compiler
+            prototypes/r003-cognitive-compiler/README.md
+            prototypes/r003-cognitive-compiler/scripts/frontear-bridge.mjs
+          if-no-files-found: error
+  windows-package:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: prototypes/r003-cognitive-compiler
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --release --offline
+      - run: |
+          $bin = "target/release/exodex-cognitive-compiler.exe"
+          $registry = Join-Path $env:RUNNER_TEMP "autotrain-state"
+          & $bin autotrain-demo $registry
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $replay = & $bin autotrain-demo $registry
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $replay | Write-Output
+          if (-not ($replay -match '^autotrain tasks=2 reused=2 new=0 candidates=0 ')) { exit 1 }
+          & $bin status $registry
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exodex-cognitive-compiler-windows-x64
+          path: |
+            prototypes/r003-cognitive-compiler/target/release/exodex-cognitive-compiler.exe
+            prototypes/r003-cognitive-compiler/README.md
+            prototypes/r003-cognitive-compiler/scripts/frontear-bridge.mjs
+          if-no-files-found: error

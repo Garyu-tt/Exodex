@@ -6,7 +6,7 @@ fn oracle(input: &str) -> String {
     // Independent direct implementation; not expressed using DSL operators.
     input.split_whitespace().map(|word| word.to_ascii_lowercase()).collect::<Vec<_>>().join("-")
 }
-fn cohorts() -> Result<Vec<Vec<String>>> {
+pub(super) fn cohorts() -> Result<Vec<Vec<String>>> {
     let mut groups = vec![vec![], vec![]];
     for line in DATA.lines().filter(|line| !line.starts_with('#') && !line.is_empty()) {
         let (kind, input) = line.split_once('\t').ok_or("invalid benchmark fixture")?;
@@ -17,7 +17,7 @@ fn cohorts() -> Result<Vec<Vec<String>>> {
     if groups.iter().any(|g| g.len() < 4) { return Err("fixture too small".into()); }
     Ok(groups)
 }
-fn spec(inputs: &[String], first: bool) -> String {
+pub(super) fn spec(inputs: &[String], first: bool) -> String {
     let mut out = String::from("depth\t4\nbudget\t10000\nop\ttrim\nop\tupper\nop\tdash\nop\tunderscore\nop\tlower\nop\tcollapse\n");
     if first {
         // Synthetic guard, excluded from real-corpus metric.

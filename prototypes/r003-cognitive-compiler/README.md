@@ -197,3 +197,65 @@ union coverage, checks cumulative byte accounting, and reports the measured
 bytes for identical addressed records and framing. This is not a measurement
 of LLM input tokens, provider billing, context-window space or prompt-cache
 reuse. There is no provider call or automatic model integration.
+
+
+## R010: runnable instance and bounded self-improvement
+
+Build once using Rust stable:
+
+```sh
+cargo build --release --offline
+target/release/exodex-cognitive-compiler autotrain-demo ./local-registry
+target/release/exodex-cognitive-compiler autotrain-demo ./local-registry
+target/release/exodex-cognitive-compiler status ./local-registry
+# Learn from your own authorized batch of complete task specifications:
+target/release/exodex-cognitive-compiler autotrain examples/compose-batch.tsv ./other-registry 22
+target/release/exodex-cognitive-compiler autotrain-bench ./new-benchmark-dir
+```
+
+On Windows use `target\release\exodex-cognitive-compiler.exe` (or the executable
+from the Windows CI artifact). Linux and Windows CI build and run the standalone
+binary before publishing the corresponding artifacts. No cargo, model, or
+network connection is required by the built binary.
+
+The autonomous cycle preflights every spec and a common candidate budget,
+qualifies tasks in order, persists validated programs, and uses them as its
+next task's policy and compositional knowledge. In addition to R004/R005
+reuse, the adaptive runner orders the allowed primitive instructions by
+support across distinct already-qualified programs; stable ties preserve
+the operator's original ordering. It never extends the allowlist or increases
+the supplied depth or budget. Exact task replay uses the same persistent
+record. A holdout rejection stops the cycle; it is never a retry/search
+oracle. New tasks must carry operator-authorized independent examples.
+This is local skill/policy improvement, not model-weight training,
+source-code self-modification or unrestricted autonomous research.
+
+The two-arm demo benchmark uses the same two cohorts of real public CI labels
+and synthetic guards with identical budgets and seed task. Both arms can transfer
+and compose existing abilities; the second task needs a previously unused
+underscore primitive and is synthesized in both arms. Only the adaptive arm
+learns primitive ordering from the first accepted program. Both are checked
+against direct string-normalization oracles; the adaptive arm is rerun with
+the persistent registry and must use zero new candidate evaluations. Counters
+measure attempted programs, not time, prior-record revalidation, policy ranking,
+disk I/O, provider calls saved, or monetary cost. No general performance claim.
+
+### Existing Frontear neural interface
+
+The operator's existing [Frontear](https://github.com/Garyu-tt/Frontear) is the
+neural presentation engine, not a new renderer or an LLM provider. CI verifies
+against its exact upstream revision [7c81719a](https://github.com/Garyu-tt/Frontear/commit/7c81719a023a091aa9fe73d9a84a7896ae2d220a).
+Its source is not copied into this project. A separate trusted checkout is used:
+
+```sh
+target/release/exodex-cognitive-compiler status ./local-registry > status.json
+node scripts/frontear-bridge.mjs /path/to/Frontear status.json
+```
+
+The status command emits typed, read-only ability objects without raw examples.
+The bridge calls Frontear's actual `createFrontier().layout()` and independent
+`verifyLayout()` and rejects any repaired, missing, duplicate or invalid item.
+It returns the verified presentation plan as JSON; GUI mounting, live
+provider binding, and durable Frontear neural weights are not implemented.
+The bridge requires a trusted local Frontear checkout and Node 20+.
+No new ExoUI shell or provider is introduced. R001/R002 remain untouched.

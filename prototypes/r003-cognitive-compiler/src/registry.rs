@@ -8,7 +8,7 @@ static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 #[derive(Debug)]
 struct Record { id: String, spec: String, ops: Vec<Op>, origin: String }
 #[derive(Debug)]
-pub(super) struct Receipt { pub id: String, pub reused: bool, pub searched: usize, pub inspected: usize, pub composed: usize }
+pub(super) struct Receipt { pub id: String, pub reused: bool, pub searched: usize, pub inspected: usize, pub composed: usize, pub policy_traces: usize }
 
 fn identifier(bytes: &[u8]) -> String {
     // Non-cryptographic index. Entire bytes are compared on collision.
@@ -113,12 +113,29 @@ fn compose(s: &Spec, records: &[Record], limit: usize, checked: &mut usize) -> O
     }
     None
 }
+// Learn the primitive search ordering from distinct qualified programs.
+// The original allowlist, depth and budget remain unchanged. No holdout
+// examples from the current task enter this ranking.
+fn learned_order(s: &mut Spec, records: &[Record]) -> usize {
+    let mut unique: Vec<&[Op]> = vec![];
+    for r in records {
+        if !r.ops.is_empty() && !unique.contains(&r.ops.as_slice()) { unique.push(&r.ops); }
+    }
+    s.ops.sort_by_key(|op| std::cmp::Reverse(unique.iter().filter(|p| p.contains(op)).count()));
+    unique.len()
+}
 pub(super) fn learn(spec: &str, dir: &Path) -> Result<Receipt> {
+    learn_with_policy(spec, dir, false)
+}
+pub(super) fn learn_adaptive(spec: &str, dir: &Path) -> Result<Receipt> {
+    learn_with_policy(spec, dir, true)
+}
+fn learn_with_policy(spec: &str, dir: &Path, adaptive: bool) -> Result<Receipt> {
     let mut s = parse_spec(spec)?;
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let records = all(dir)?;
     if let Some(r) = records.iter().find(|r| r.spec == spec) {
-        return Ok(Receipt { id: r.id.clone(), reused: true, searched: 0, inspected: 0, composed: 0 });
+        return Ok(Receipt { id: r.id.clone(), reused: true, searched: 0, inspected: 0, composed: 0, policy_traces: 0 });
     }
     let mut inspected = 0;
     for r in &records {
@@ -129,7 +146,7 @@ pub(super) fn learn(spec: &str, dir: &Path) -> Result<Receipt> {
             if !matches(&r.ops, &s.holdout) { return Err("reused candidate failed holdout; no fallback".into()); }
             if records.len() >= MAX_ENTRIES { return Err("registry full".into()); }
             let id = publish(dir, &pack(spec, &r.ops, &r.id))?;
-            return Ok(Receipt { id, reused: true, searched: 0, inspected, composed: 0 });
+            return Ok(Receipt { id, reused: true, searched: 0, inspected, composed: 0, policy_traces: 0 });
         }
     }
     if records.len() >= MAX_ENTRIES { return Err("registry full".into()); }
@@ -141,13 +158,14 @@ pub(super) fn learn(spec: &str, dir: &Path) -> Result<Receipt> {
     if let Some((ops, origin, composed)) = combined {
         if !matches(&ops, &s.holdout) { return Err("composition failed holdout; no fallback".into()); }
         let id = publish(dir, &pack(spec, &ops, &origin))?;
-        return Ok(Receipt { id, reused: true, searched: 0, inspected, composed });
+        return Ok(Receipt { id, reused: true, searched: 0, inspected, composed, policy_traces: 0 });
     }
     s.budget -= inspected;
     if s.budget == 0 { return Err("candidate budget exhausted".into()); }
+    let policy_traces = if adaptive { learned_order(&mut s, &records) } else { 0 };
     let a = compile(&s)?;
     let id = publish(dir, &pack(spec, &a.ops, "synthesized"))?;
-    Ok(Receipt { id, reused: false, searched: a.evaluated, inspected, composed: 0 })
+    Ok(Receipt { id, reused: false, searched: a.evaluated, inspected, composed: 0, policy_traces })
 }
 pub(super) fn recall(dir: &Path, id: &str, input: &str) -> Result<String> {
     if id.len() != 16 || !id.bytes().all(|x| x.is_ascii_hexdigit()) { return Err("invalid record id".into()); }
@@ -159,6 +177,18 @@ pub(super) fn describe(dir: &Path, id: &str) -> Result<String> {
     if id.len() != 16 || !id.bytes().all(|x| x.is_ascii_hexdigit()) { return Err("invalid record id".into()); }
     let r = load(&dir.join(format!("{id}.ability")))?;
     Ok(format!("id={} origin={} operations={}", r.id, r.origin, r.ops.iter().map(|o| o.name()).collect::<Vec<_>>().join(",")))
+}
+
+// Read-only typed object contract for the existing Frontear engine. All
+// interpolated strings are constrained by the validated registry grammar.
+pub(super) fn status(dir: &Path) -> Result<String> {
+    let records = all(dir)?;
+    let mut items = vec![format!(r#"{{"id":"registry-count","tag":"metrics","priority":1,"uses":0,"value":{}}}"#, records.len())];
+    for r in &records {
+        let ops = r.ops.iter().map(|o| o.name()).collect::<Vec<_>>().join(",");
+        items.push(format!(r#"{{"id":"ability-{}","tag":"abilities","priority":0.7,"uses":0,"value":"{}","origin":"{}"}}"#, r.id, ops, r.origin));
+    }
+    Ok(format!(r#"{{"schema":"EXODEX-FRONTEAR-1","items":[{}]}}"#, items.join(",")))
 }
 
 #[cfg(test)]
