@@ -321,3 +321,41 @@ can still access the disk. No arbitrary shell/runtime commands are accepted.
 CI checks the actual release binary's loopback dashboard, embedded Frontear
 assets, cross-origin rejection, message reply, queued training, and restart
 readback on Linux and Windows. CI uses a manual reply, not a live LLM.
+
+
+## R012: explicitly selected provider and proposal qualification
+
+Select a model actually listed for your authorized Codex account, e.g. inspect
+`codex debug models` using your installed CLI, then:
+
+```
+Exodex.exe disk-provider ROOT MODEL
+```
+
+No global Codex settings are edited. No fallback, hidden models or account-limit
+workaround is attempted. The selected model is stored in append-only ExoDisk
+provider history and applies at execution time. Existing R011 disks are
+extended with providers and specs directories without replacing knowledge.
+
+- `prepare` + blank line + a full existing R003 task specification: creates
+  its prepared mailbox request, with original holdout excluded from prompt.
+- `codex<TAB>MESSAGE_ID`: explicitly invoke the configured official CLI in
+  read-only mode, in a new empty working directory; save the response.
+- `qualify<TAB>MESSAGE_ID`: separately authorize qualification of a prepared
+  message's proposal, whether supplied by Codex or a manually authorized reply.
+  Reconstruct the original specification with only the authorized operation
+  subset and depth; the task budget and independent holdout stay unchanged.
+  A successful result is persisted through the existing registry revalidation.
+  No provider is invoked during qualification. Rejected proposals cannot publish.
+
+The viewer offers an explicit qualification button on prepared replies. Local
+command data is not a security boundary: CLI sandbox read-only is not a
+guarantee that all other filesystem reads are impossible. The adapter supplies
+only the training prompt, isolates its working directory, requests no tools,
+and rejects any reported tool/unknown event before accepting output. It
+audits the CLI's actual JSONL event types and one completed turn, including
+the reported input, cached input and output token counters. This does not
+establish a bound on internal provider retries, money, or billing savings.
+No automatic retries, no automatic model-generated shell action, and no raw
+provider stderr published; categorized errors are shown in the receipt.
+Tests use synthetic event streams, not a live model.

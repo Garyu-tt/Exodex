@@ -6,6 +6,7 @@ mod benchmark;
 mod context;
 mod autopilot;
 mod disk;
+mod provider;
 mod viewer;
 
 type Result<T> = std::result::Result<T, String>;
@@ -150,6 +151,7 @@ fn run(args: &[String]) -> Result<()> {
         [] => viewer::serve(disk::default_root()?,true),
         [cmd, root] if cmd == "disk-serve" => viewer::serve(std::path::PathBuf::from(root),false),
         [cmd, root] if cmd == "disk-init" => disk::init(std::path::Path::new(root)),
+        [cmd, root, model] if cmd == "disk-provider" => disk::configure_provider(std::path::Path::new(root),model),
         [cmd, root] if cmd == "disk-status" => {
             println!("{}",disk::state(std::path::Path::new(root))?);Ok(())
         }
@@ -264,7 +266,7 @@ fn run(args: &[String]) -> Result<()> {
             println!("{}", registry::describe(std::path::Path::new(dir), id)?);
             Ok(())
         }
-        _ => Err("usage: exodex-cognitive-compiler compile SPEC ABILITY | apply ABILITY INPUT | learn SPEC REGISTRY | recall REGISTRY ID INPUT | describe REGISTRY ID | batch MANIFEST REGISTRY TOTAL_BUDGET | request TASK | accept TASK PROPOSAL REGISTRY | benchmark NEW_DIRECTORY | context SOURCE BYTES QUERY PINS | page SOURCE ID START END BYTES | context-bench | bundle MANIFEST BYTES QUERY | bundle-page MANIFEST ALIAS ID START END BYTES | bundle-bench | session MANIFEST TOTAL_BYTES | session-bench | autotrain PLAN REGISTRY TOTAL_BUDGET | autotrain-demo REGISTRY | autotrain-bench NEW_DIRECTORY | status REGISTRY | disk-init ROOT | disk-serve ROOT | disk-status ROOT | disk-message ROOT TEXT_FILE | disk-command ROOT COMMAND_FILE | disk-pump ROOT".into()),
+        _ => Err("usage: exodex-cognitive-compiler compile SPEC ABILITY | apply ABILITY INPUT | learn SPEC REGISTRY | recall REGISTRY ID INPUT | describe REGISTRY ID | batch MANIFEST REGISTRY TOTAL_BUDGET | request TASK | accept TASK PROPOSAL REGISTRY | benchmark NEW_DIRECTORY | context SOURCE BYTES QUERY PINS | page SOURCE ID START END BYTES | context-bench | bundle MANIFEST BYTES QUERY | bundle-page MANIFEST ALIAS ID START END BYTES | bundle-bench | session MANIFEST TOTAL_BYTES | session-bench | autotrain PLAN REGISTRY TOTAL_BUDGET | autotrain-demo REGISTRY | autotrain-bench NEW_DIRECTORY | status REGISTRY | disk-init ROOT | disk-serve ROOT | disk-status ROOT | disk-message ROOT TEXT_FILE | disk-command ROOT COMMAND_FILE | disk-pump ROOT | disk-provider ROOT MODEL".into()),
     }
 }
 fn main() -> ExitCode {
