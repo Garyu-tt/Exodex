@@ -250,9 +250,11 @@ mod tests {
     }
     #[test]
     fn failed_page_is_atomic_and_budget_shared() {
-        let (_,opening) = fixture_open(SOURCES, 1024).unwrap();
+        // Use the exact same decimal width in the opening budget field.
+        let (_,opening) = fixture_open(SOURCES, 256).unwrap();
         let exact = opening.len()+DELTA.len()+END.len()+bundle_record("a",0,"α budget").len();
-        let (mut s,_) = fixture_open(SOURCES, exact).unwrap();
+        let (mut s,actual_opening) = fixture_open(SOURCES, exact).unwrap();
+        assert_eq!(opening.len(), actual_opening.len());
         let id = fingerprint(SOURCES[0].1);
         assert!(s.request(&format!("page\ta\t{id}\t1\t2"), |p| fixture_read(SOURCES,p)).is_err());
         assert_eq!(s.remaining, exact-opening.len());
