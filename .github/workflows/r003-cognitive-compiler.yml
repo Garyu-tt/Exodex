@@ -1,9 +1,5 @@
 name: R003 Cognitive Compiler
 on:
-  push:
-    paths:
-      - 'prototypes/r003-cognitive-compiler/**'
-      - '.github/workflows/r003-cognitive-compiler.yml'
   pull_request:
     paths:
       - 'prototypes/r003-cognitive-compiler/**'
@@ -24,3 +20,6 @@ jobs:
       - run: |
           cargo run --offline -- compile examples/log-key.tsv "$RUNNER_TEMP/log-key.ability"
           test "$(cargo run --offline --quiet -- apply "$RUNNER_TEMP/log-key.ability" ' ERROR:  Disk   Full ')" = disk-full
+      - run: |
+          cargo run --offline -- batch examples/compose-batch.tsv "$RUNNER_TEMP/compose-registry" 22 | tee "$RUNNER_TEMP/batch-receipt"
+          grep -Eq 'task=3 .*reused=true searched=0 .*composed=2' "$RUNNER_TEMP/batch-receipt"

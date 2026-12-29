@@ -1,0 +1,16 @@
+# One model response may describe a batch of related tasks.
+op	lower
+train	ALPHA	alpha
+holdout	BETA	beta
+budget	3
+%%
+op	dash
+train	a b	a-b
+holdout	c d	c-d
+budget	3
+%%
+op	lower
+op	dash
+train	ONE TWO	one-two
+holdout	THREE FOUR	three-four
+budget	16

@@ -53,3 +53,22 @@ Publication uses an exclusive temporary file and no-overwrite hard link.
 Use a private trusted local directory with synthetic/nonsecret examples only.
 Concurrent capacity enforcement, directory fsync, authentic signatures,
 encrypted memory, and integration with Noosphere are not implemented.
+
+## R005: compositional synthesis and one-response batches
+
+```sh
+cargo run --offline -- batch examples/compose-batch.tsv /tmp/exodex-composition-registry 22
+```
+
+The runtime tries compatible learned abilities as macro instructions, composing
+two or three in series before falling back to primitive search. It persists
+the ordered parent identifiers alongside the flattened validated program.
+All macro attempts (including too-long chains) count against the candidate
+budget; at most 512 and half of the remaining budget are used for composition.
+Only the first training-perfect candidate is checked against holdout.
+The batch grammar separates up to 16 complete specifications with a literal
+line containing two percent signs. All specs and the aggregate declared budget
+are validated before execution. The batch stops on the first failure;
+previously accepted tasks remain committed. This is an interface for receiving
+one model-produced batch, not an actual provider invocation. The demo is
+hand-authored. All operations remain pure string transformations.

@@ -131,6 +131,14 @@ fn read_bounded(path: &str) -> Result<String> {
     if data.len() > MAX_BYTES { return Err("file too large".into()); }
     String::from_utf8(data).map_err(|e| e.to_string())
 }
+fn parse_batch(text: &str, total: usize) -> Result<Vec<&str>> {
+    if total == 0 || total > MAX_BUDGET { return Err("invalid batch budget".into()); }
+    let specs: Vec<_> = text.split("\n%%\n").collect();
+    if specs.len() > 16 { return Err("batch exceeds 16 tasks".into()); }
+    let declared = specs.iter().try_fold(0usize, |sum, spec| parse_spec(spec).map(|s| sum + s.budget))?;
+    if declared > total { return Err("declared task budgets exceed batch budget".into()); }
+    Ok(specs)
+}
 fn run(args: &[String]) -> Result<()> {
     match args {
         [cmd, spec, output] if cmd == "compile" => {
@@ -150,7 +158,20 @@ fn run(args: &[String]) -> Result<()> {
         }
         [cmd, spec, dir] if cmd == "learn" => {
             let r = registry::learn(&read_bounded(spec)?, std::path::Path::new(dir))?;
-            println!("id={} reused={} searched={} inspected={} provider_calls=0", r.id, r.reused, r.searched, r.inspected);
+            println!("id={} reused={} searched={} inspected={} composed={} provider_calls=0", r.id, r.reused, r.searched, r.inspected, r.composed);
+            Ok(())
+        }
+        [cmd, manifest, dir, total] if cmd == "batch" => {
+            let total = total.parse().map_err(|_| "invalid batch budget")?;
+            let text = read_bounded(manifest)?;
+            let specs = parse_batch(&text, total)?;
+            let mut used = 0;
+            for (i, spec) in specs.iter().enumerate() {
+                let r = registry::learn(spec, std::path::Path::new(dir)).map_err(|e| format!("batch task {}: {e}; earlier tasks may be committed", i+1))?;
+                used += r.searched + r.inspected;
+                println!("task={} id={} reused={} searched={} inspected={} composed={}", i+1, r.id, r.reused, r.searched, r.inspected, r.composed);
+            }
+            println!("batch complete: tasks={} candidates={} max={} provider_calls=0", specs.len(), used, total);
             Ok(())
         }
         [cmd, dir, id, input] if cmd == "recall" => {
@@ -161,7 +182,7 @@ fn run(args: &[String]) -> Result<()> {
             println!("{}", registry::describe(std::path::Path::new(dir), id)?);
             Ok(())
         }
-        _ => Err("usage: exodex-cognitive-compiler compile SPEC ABILITY | apply ABILITY INPUT | learn SPEC REGISTRY | recall REGISTRY ID INPUT | describe REGISTRY ID".into()),
+        _ => Err("usage: exodex-cognitive-compiler compile SPEC ABILITY | apply ABILITY INPUT | learn SPEC REGISTRY | recall REGISTRY ID INPUT | describe REGISTRY ID | batch MANIFEST REGISTRY TOTAL_BUDGET".into()),
     }
 }
 fn main() -> ExitCode {
@@ -183,6 +204,13 @@ mod tests {
         let restored = decode(&encode(&a.ops)).unwrap();
         assert_eq!(apply(&restored, " ERROR:  Disk   Full "), "disk-full");
         assert_eq!(compile(&s).unwrap(), a);
+    }
+    #[test] fn batch_budget_preflight() {
+        let item = "op\tlower\ntrain\tA\ta\nholdout\tB\tb\nbudget\t3";
+        let batch = format!("{item}\n%%\n{item}");
+        assert_eq!(parse_batch(&batch, 6).unwrap().len(), 2);
+        assert!(parse_batch(&batch, 5).is_err());
+        assert!(parse_batch(&format!("{item}\n%%\ninvalid"), 6).is_err());
     }
     #[test] fn budget_aborts() {
         let mut s = parse_spec(DEMO).unwrap(); s.budget = 1;

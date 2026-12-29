@@ -8,7 +8,7 @@ static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 #[derive(Debug)]
 struct Record { id: String, spec: String, ops: Vec<Op>, origin: String }
 #[derive(Debug)]
-pub(super) struct Receipt { pub id: String, pub reused: bool, pub searched: usize, pub inspected: usize }
+pub(super) struct Receipt { pub id: String, pub reused: bool, pub searched: usize, pub inspected: usize, pub composed: usize }
 
 fn identifier(bytes: &[u8]) -> String {
     // Non-cryptographic index. Entire bytes are compared on collision.
@@ -24,7 +24,8 @@ fn unpack(text: &str) -> Result<Record> {
     let mut lines = head.split('\n');
     if lines.next() != Some("EXODEX-REGISTRY-1") { return Err("unknown registry version".into()); }
     let origin = lines.next().ok_or("missing origin")?;
-    if origin != "synthesized" && !(origin.len() == 16 && origin.bytes().all(|x| x.is_ascii_hexdigit())) {
+    let parents: Vec<_> = origin.split('+').collect();
+    if origin != "synthesized" && !(parents.len() <= 3 && parents.iter().all(|id| id.len() == 16 && id.bytes().all(|x| x.is_ascii_hexdigit()))) {
         return Err("invalid origin".into());
     }
     let ops_line = lines.next().ok_or("missing ops")?;
@@ -90,12 +91,34 @@ fn publish(dir: &Path, text: &str) -> Result<String> {
     let _ = fs::remove_file(&temp);
     result
 }
+// Search previously qualified abilities as macro instructions before primitives.
+// Every attempted pair/triple is charged, including over-depth combinations.
+fn compose(s: &Spec, records: &[Record], limit: usize, checked: &mut usize) -> Option<(Vec<Op>, String, usize)> {
+    let choices: Vec<_> = records.iter().filter(|r| !r.ops.is_empty() && compatible(&r.ops, s)).collect();
+    for length in [2, 3] {
+        for a in &choices {
+            for b in &choices {
+                let third: Vec<Option<&&Record>> = if length == 2 { vec![None] } else { choices.iter().map(Some).collect() };
+                for c in third {
+                    if *checked >= limit { return None; }
+                    *checked += 1;
+                    let mut ops = a.ops.clone();
+                    ops.extend_from_slice(&b.ops);
+                    let mut origin = format!("{}+{}", a.id, b.id);
+                    if let Some(c) = c { ops.extend_from_slice(&c.ops); origin.push('+'); origin.push_str(&c.id); }
+                    if compatible(&ops, s) && matches(&ops, &s.train) { return Some((ops, origin, length)); }
+                }
+            }
+        }
+    }
+    None
+}
 pub(super) fn learn(spec: &str, dir: &Path) -> Result<Receipt> {
     let mut s = parse_spec(spec)?;
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let records = all(dir)?;
     if let Some(r) = records.iter().find(|r| r.spec == spec) {
-        return Ok(Receipt { id: r.id.clone(), reused: true, searched: 0, inspected: 0 });
+        return Ok(Receipt { id: r.id.clone(), reused: true, searched: 0, inspected: 0, composed: 0 });
     }
     let mut inspected = 0;
     for r in &records {
@@ -106,15 +129,25 @@ pub(super) fn learn(spec: &str, dir: &Path) -> Result<Receipt> {
             if !matches(&r.ops, &s.holdout) { return Err("reused candidate failed holdout; no fallback".into()); }
             if records.len() >= MAX_ENTRIES { return Err("registry full".into()); }
             let id = publish(dir, &pack(spec, &r.ops, &r.id))?;
-            return Ok(Receipt { id, reused: true, searched: 0, inspected });
+            return Ok(Receipt { id, reused: true, searched: 0, inspected, composed: 0 });
         }
     }
     if records.len() >= MAX_ENTRIES { return Err("registry full".into()); }
+    // Reserve half the remaining budget for primitive synthesis, at most 512 macro attempts.
+    let limit = ((s.budget - inspected) / 2).min(512);
+    let mut checked = 0;
+    let combined = compose(&s, &records, limit, &mut checked);
+    inspected += checked;
+    if let Some((ops, origin, composed)) = combined {
+        if !matches(&ops, &s.holdout) { return Err("composition failed holdout; no fallback".into()); }
+        let id = publish(dir, &pack(spec, &ops, &origin))?;
+        return Ok(Receipt { id, reused: true, searched: 0, inspected, composed });
+    }
     s.budget -= inspected;
     if s.budget == 0 { return Err("candidate budget exhausted".into()); }
     let a = compile(&s)?;
     let id = publish(dir, &pack(spec, &a.ops, "synthesized"))?;
-    Ok(Receipt { id, reused: false, searched: a.evaluated, inspected })
+    Ok(Receipt { id, reused: false, searched: a.evaluated, inspected, composed: 0 })
 }
 pub(super) fn recall(dir: &Path, id: &str, input: &str) -> Result<String> {
     if id.len() != 16 || !id.bytes().all(|x| x.is_ascii_hexdigit()) { return Err("invalid record id".into()); }
@@ -169,6 +202,17 @@ mod tests {
         let bad = NEXT.replace("new-problem", "wrong");
         assert!(learn(&bad, &d.0).unwrap_err().contains("holdout"));
         assert_eq!(all(&d.0).unwrap().len(), 1);
+    }
+    #[test] fn combines_two_previously_learned_abilities() {
+        let d = Scratch::new();
+        let a = learn("op\tlower\ntrain\tALPHA\talpha\nholdout\tBETA\tbeta", &d.0).unwrap();
+        let b = learn("op\tdash\ntrain\ta b\ta-b\nholdout\tc d\tc-d", &d.0).unwrap();
+        let t = learn("op\tlower\nop\tdash\ntrain\tONE TWO\tone-two\nholdout\tTHREE FOUR\tthree-four\nbudget\t16", &d.0).unwrap();
+        assert_eq!((t.searched, t.composed), (0, 2));
+        assert!(t.inspected <= 16);
+        let desc = describe(&d.0, &t.id).unwrap();
+        assert!(desc.contains(&a.id) && desc.contains(&b.id));
+        assert_eq!(recall(&d.0, &t.id, "HELLO WORLD").unwrap(), "hello-world");
     }
     #[test] fn identity_roundtrip() {
         let d = Scratch::new();
