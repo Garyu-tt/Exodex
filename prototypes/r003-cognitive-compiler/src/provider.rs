@@ -78,7 +78,7 @@ fn field<'a>(s:&'a str,key:&str)->Result<Option<&'a str>>{
 fn name<'a>(s:&'a str,key:&str)->Result<&'a str>{
     let v=field(s,key)?.ok_or("missing JSON event field")?;
     let t=v.strip_prefix('"').and_then(|v|v.strip_suffix('"')).ok_or("event type is not a string")?;
-    if !t.bytes().all(|x|x.is_ascii_alphanumeric()||matches!(x,b'.'|b'_'|b'-')){return Err("invalid event name".into())}
+    if t.is_empty()||t.len()>64||!t.bytes().all(|x|x.is_ascii_alphanumeric()||matches!(x,b'.'|b'_'|b'-')){return Err("invalid event name".into())}
     Ok(t)
 }
 #[derive(Debug,PartialEq,Eq)]
@@ -86,7 +86,7 @@ pub(super) struct Usage{pub input:u64,pub cached:u64,pub output:u64}
 impl Usage{pub(super) fn summary(&self)->String{format!("input_tokens={} cached_input_tokens={} output_tokens={}",self.input,self.cached,self.output)}}
 fn number(s:&str,k:&str)->Result<u64>{field(s,k)?.ok_or("missing usage counter")?.parse().map_err(|_|"invalid usage counter".into())}
 fn audit(s:&str)->Result<Usage>{
-    let mut completed=None;let mut started=0;let mut messages=0;
+    let mut completed=None;let mut started=0;let mut messages=0;let mut denied=std::collections::BTreeSet::new();
     for line in s.lines().filter(|l|!l.trim().is_empty()){
         if completed.is_some(){return Err("events after completed turn".into())}
         match name(line,"type")?{
@@ -95,9 +95,9 @@ fn audit(s:&str)->Result<Usage>{
             "item.started"|"item.updated"|"item.completed"=>{
                 let item=field(line,"item")?.ok_or("missing event item")?;
                 match name(item,"type")?{
-                    "reasoning"|"plan"=>{},
+                    "reasoning"|"todo_list"=>{},
                     "agent_message"=>{if name(line,"type")?=="item.completed"{messages+=1}},
-                    _=>return Err("provider tool or unsupported item event; output rejected".into())
+                    other=>{denied.insert(other.to_string());}
                 }
             },
             "turn.completed"=>{
@@ -107,19 +107,78 @@ fn audit(s:&str)->Result<Usage>{
                 completed=Some(Usage{input,cached,output});
             },
             "error"|"turn.failed"=>return Err("provider reported failure".into()),
-            _=>return Err("unknown provider event; output rejected".into())
+            other=>{denied.insert(format!("event:{other}"));}
         }
     }
+    let usage=completed.ok_or("missing completed provider turn")?;
+    if !denied.is_empty(){return Err(format!("disallowed provider event types={}; {}; output rejected",denied.into_iter().collect::<Vec<_>>().join(","),usage.summary()))}
     if started!=1||messages==0{return Err("missing completed provider response".into())}
-    completed.ok_or_else(||"missing completed provider turn".into())
+    Ok(usage)
 }
+
+// Strictly local metadata calls. No model turn is started. The JSON from
+// mcp list may describe credentials; it is bounded, parsed only for name and
+// enabled, and never written to disk, logs or the model's prompt.
+fn metadata(work:&Path,extra:&[String])->Result<String>{
+    let mut child=Command::new(if cfg!(windows){"codex.exe"}else{"codex"})
+        .args(["mcp","list","--json"]).args(extra).current_dir(work)
+        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null())
+        .spawn().map_err(|_|"cannot inspect configured MCP servers")?;
+    let pipe=child.stdout.take().ok_or("MCP list stdout unavailable")?;
+    let out=std::thread::spawn(move||capture(pipe,STREAM_MAX));
+    let start=Instant::now();
+    let status=loop{match child.try_wait().map_err(|e|e.to_string())?{
+        Some(s)=>break s,
+        None if start.elapsed()>Duration::from_secs(10)=>{let _=child.kill();let _=child.wait();return Err("MCP preflight timed out".into())},
+        None=>std::thread::sleep(Duration::from_millis(50))
+    }};
+    if !status.success(){return Err("MCP preflight configuration failed; no model invocation".into())}
+    let t=Instant::now();
+    while !out.is_finished(){if t.elapsed()>Duration::from_secs(2){return Err("MCP preflight stream did not close".into())}std::thread::sleep(Duration::from_millis(50))}
+    let (out,overflow)=out.join().map_err(|_|"MCP preflight reader failed")?.map_err(|e|e.to_string())?;
+    if overflow{return Err("MCP catalog exceeded limit".into())}
+    String::from_utf8(out).map_err(|_|"MCP catalog invalid UTF-8".into())
+}
+fn mcp_servers(s:&str)->Result<Vec<(String,bool)>>{
+    let b=s.as_bytes();let mut i=0;ws(b,&mut i);if b.get(i)!=Some(&b'['){return Err("expected MCP catalog array".into())}i+=1;ws(b,&mut i);
+    let mut records:Vec<(String,bool)>=vec![];
+    if b.get(i)==Some(&b']'){i+=1}else{loop{
+        let start=i;val(b,&mut i,0)?;let item=&s[start..i];
+        let n=name(item,"name")?;
+        if n.len()>64||!n.bytes().all(|x|x.is_ascii_alphanumeric()||matches!(x,b'-'|b'_'))||records.iter().any(|(prior,_)|prior==n){
+            return Err("unsupported or duplicate MCP name".into())
+        }
+        let enabled=match field(item,"enabled")?{Some("true")=>true,Some("false")=>false,_=>return Err("MCP enablement unknown".into())};
+        records.push((n.to_string(),enabled));
+        if records.len()>32{return Err("MCP server count exceeded".into())}
+        ws(b,&mut i);if b.get(i)==Some(&b']'){i+=1;break}
+        if b.get(i)!=Some(&b','){return Err("bad MCP catalog delimiter".into())}i+=1;ws(b,&mut i);
+    }}
+    ws(b,&mut i);if i!=b.len(){return Err("trailing MCP catalog bytes".into())}Ok(records)
+}
+fn restrictions(work:&Path)->Result<Vec<String>>{
+    let base=vec!["--disable".into(),"shell_tool".into(),"--disable".into(),"multi_agent".into(),"-c".into(),"web_search=disabled".into()];
+    let servers=mcp_servers(&metadata(work,&base)?)?;
+    let mut args=base;
+    for (name,enabled) in servers{if enabled{
+        // A disabled inert transport is required for plugin-defined servers
+        // on CLI 0.144.4. It is never launched; global config is untouched.
+        args.push("-c".into());
+        args.push(format!("mcp_servers.{name}={{command='exodex-disabled',enabled=false}}"));
+    }}
+    let verified=mcp_servers(&metadata(work,&args)?)?;
+    if verified.iter().any(|(_,enabled)|*enabled){return Err("MCP servers remain enabled; no model invocation".into())}
+    Ok(args)
+}
+
 pub(super) struct Response{pub text:String,pub usage:Usage}
 pub(super) fn call(model:&str,work:&Path,output:&Path,prompt:&str)->Result<Response>{
     if !valid_model(model)||prompt.len()>MAX_BYTES{return Err("invalid provider model or prompt budget".into())}
     if output.exists(){return Err("provider output already exists; no retry".into())}
     fs::create_dir(work).map_err(|e|e.to_string())?;
+    let restrictions=restrictions(work)?;
     let mut child=Command::new(if cfg!(windows){"codex.exe"}else{"codex"})
-      .args(["exec","--sandbox","read-only","--skip-git-repo-check","--ephemeral","--color","never","--json","--model",model,"--cd"])
+      .arg("exec").args(&restrictions).args(["--sandbox","read-only","--skip-git-repo-check","--ephemeral","--color","never","--json","--model",model,"--cd"])
       .arg(work).arg("--output-last-message").arg(output).arg("-")
       .current_dir(work).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e|format!("Codex launch failed: {e}"))?;
     let mut stdin=child.stdin.take().ok_or("Codex stdin unavailable")?;
@@ -160,7 +219,8 @@ mod tests{
 {"type":"turn.completed","usage":{"input_tokens":70,"cached_input_tokens":20,"output_tokens":5}}"#;
     #[test]fn audited_usage_and_escaped_message(){assert_eq!(audit(OK).unwrap(),Usage{input:70,cached:20,output:5})}
     #[test]fn rejects_tool_events_and_incomplete_turn(){
-        assert!(audit(&OK.replace(r#""type":"agent_message""#,r#""type":"command_execution""#)).is_err());
+        let err=audit(&OK.replace(r#""type":"agent_message""#,r#""type":"command_execution""#)).unwrap_err();
+        assert!(err.contains("command_execution")&&err.contains("input_tokens=70"));
         assert!(audit(&OK.replace(r#""type":"agent_message""#,r#""type":"mcp_tool_call""#)).is_err());
         assert!(audit(OK.lines().take(3).collect::<Vec<_>>().join("\n").as_str()).is_err());
         assert!(audit(&OK.replace(r#""cached_input_tokens":20"#,r#""cached_input_tokens":90"#)).is_err());
@@ -170,4 +230,14 @@ mod tests{
         assert_eq!(category("model_not_in_accessible_catalog secret"),"model unavailable for account");
         assert_eq!(category("HTTP 403 secret"),"provider access forbidden");
     }
+    #[test]fn benign_todo_list_and_catalog_parser(){
+        let mut stream=OK.lines().collect::<Vec<_>>();
+        stream.insert(2,r#"{"type":"item.started","item":{"id":"todo","type":"todo_list","items":[]}}"#);
+        assert!(audit(&stream.join("\n")).is_ok());
+        let entries=mcp_servers(r#"[{"name":"chrome-local","enabled":true,"env":{"SECRET":"not logged"}},{"name":"empty","enabled":false}]"#).unwrap();
+        assert_eq!(entries,vec![("chrome-local".into(),true),("empty".into(),false)]);
+        assert!(mcp_servers(r#"[{"name":"x.y","enabled":true}]"#).is_err());
+        assert!(mcp_servers(r#"[{"name":"x","enabled":true},{"name":"x","enabled":false}]"#).is_err());
+    }
+
 }

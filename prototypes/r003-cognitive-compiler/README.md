@@ -359,3 +359,26 @@ establish a bound on internal provider retries, money, or billing savings.
 No automatic retries, no automatic model-generated shell action, and no raw
 provider stderr published; categorized errors are shown in the receipt.
 Tests use synthetic event streams, not a live model.
+
+
+## R013: restricted provider preflight
+
+Before a model turn the adapter makes bounded local CLI metadata calls:
+`codex mcp list --json` with invocation-scoped restrictions. It disables
+the installed CLI's shell and multi-agent features, requests disabled web
+search, overrides enabled MCP servers with explicitly disabled inert
+transports, and verifies the returned server catalog is disabled. This
+does not change global config or authenticate a new account. If preflight
+cannot verify the catalog, no provider turn is launched. Catalog metadata
+may contain configuration values and is never persisted, printed or sent
+in the prompt; only names and enabled states are used.
+
+The JSONL audit follows the item protocol of
+[Codex CLI 0.144.4](https://github.com/openai/codex/blob/rust-v0.144.4/codex-rs/exec/src/exec_events.rs).
+The documented local todo-list event is allowed (it is a plan, not external
+execution). Command, file-change, MCP, web, collaboration, error and unknown
+items remain disallowed. Rejections report exact safe event type names and,
+when a completed turn reports usage, its token counters. They do not
+publish a reply or skill. This is a fail-closed application acceptance gate,
+not an OS sandbox or proof that a provider's internals have no other tools.
+No failed command is retried automatically.
