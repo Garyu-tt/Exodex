@@ -176,6 +176,22 @@ fn run(args: &[String]) -> Result<()> {
             print!("{}", context::page(&context::read_source(source)?, id, start, end, budget)?);
             Ok(())
         }
+        [cmd, manifest, limit, query] if cmd == "bundle" => {
+            let budget = limit.parse().map_err(|_| "invalid byte budget")?;
+            print!("{}", context::bundle_from_manifest(manifest, query, budget)?);
+            Ok(())
+        }
+        [cmd, manifest, alias, id, start, end, limit] if cmd == "bundle-page" => {
+            let start = start.parse().map_err(|_| "invalid start")?;
+            let end = end.parse().map_err(|_| "invalid end")?;
+            let budget = limit.parse().map_err(|_| "invalid byte budget")?;
+            print!("{}", context::bundle_page(manifest, alias, id, start, end, budget)?);
+            Ok(())
+        }
+        [cmd] if cmd == "bundle-bench" => {
+            println!("{}", context::bundle_bench()?);
+            Ok(())
+        }
         [cmd] if cmd == "context-bench" => {
             println!("{}", context::bench()?);
             Ok(())
@@ -212,7 +228,7 @@ fn run(args: &[String]) -> Result<()> {
             println!("{}", registry::describe(std::path::Path::new(dir), id)?);
             Ok(())
         }
-        _ => Err("usage: exodex-cognitive-compiler compile SPEC ABILITY | apply ABILITY INPUT | learn SPEC REGISTRY | recall REGISTRY ID INPUT | describe REGISTRY ID | batch MANIFEST REGISTRY TOTAL_BUDGET | request TASK | accept TASK PROPOSAL REGISTRY | benchmark NEW_DIRECTORY | context SOURCE BYTES QUERY PINS | page SOURCE ID START END BYTES | context-bench".into()),
+        _ => Err("usage: exodex-cognitive-compiler compile SPEC ABILITY | apply ABILITY INPUT | learn SPEC REGISTRY | recall REGISTRY ID INPUT | describe REGISTRY ID | batch MANIFEST REGISTRY TOTAL_BUDGET | request TASK | accept TASK PROPOSAL REGISTRY | benchmark NEW_DIRECTORY | context SOURCE BYTES QUERY PINS | page SOURCE ID START END BYTES | context-bench | bundle MANIFEST BYTES QUERY | bundle-page MANIFEST ALIAS ID START END BYTES | bundle-bench".into()),
     }
 }
 fn main() -> ExitCode {

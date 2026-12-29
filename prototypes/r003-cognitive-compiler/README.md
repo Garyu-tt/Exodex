@@ -132,3 +132,24 @@ when budget is insufficient. No automatic prompt-cache or model-window control.
 The benchmark uses the real registry source and three declared budget-control
 anchors, plus exact page recovery, and measures byte reduction/anchor recall,
 not LLM task success.
+
+## R008: global multi-source context
+
+```sh
+cargo run --offline -- bundle examples/context-manifest.tsv 4096 'budget inspected proposal authorized depth scope batch'
+# Recover a source line using its alias and the exact fingerprint from the result:
+cargo run --offline -- bundle-page examples/context-manifest.tsv registry SNAPSHOT_ID 126 126 1024
+cargo run --release --offline -- bundle-bench
+```
+
+The explicit manifest contains alias, local path (relative to working directory),
+and mandatory line ranges, separated by tabs. Only operator-selected, trusted
+local files are read. At most 16 sources, 8 MiB and 200,000 logical lines per
+corpus; output bytes including metadata and addresses are globally bounded.
+Required lines precede optional lexical matches; ranking is global with
+deterministic file interleaving on ties. A page reopens only the named manifest
+entry and rejects stale fingerprints. This is context retrieval, not semantic
+compression or model KV-cache manipulation. No automatic model call.
+The three-file real-code benchmark compares five predetermined source anchors
+with a naive prefix baseline under the same 4096-byte budget and separately
+checks address recovery. The result is lexical anchor recall, not an LLM score.

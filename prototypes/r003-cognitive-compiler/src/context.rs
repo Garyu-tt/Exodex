@@ -150,3 +150,166 @@ mod tests {
         assert!(bench().unwrap().contains("gold_recall=3/3"));
     }
 }
+
+// Multi-source selection: an explicit manifest is the authority for addresses.
+const MAX_DOCS: usize = 16;
+const CORPUS_MAX: usize = 8 * 1024 * 1024;
+const CORPUS_LINES: usize = 200_000;
+
+struct Document<'a> { alias: &'a str, source: &'a str, pin_ranges: &'a str }
+fn valid_alias(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 32 && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+}
+fn bundle_record(alias: &str, i: usize, line: &str) -> String {
+    format!("@{alias}:L{}\t{line}\n", i+1)
+}
+fn pack_bundle(docs: &[Document<'_>], query: &str, budget: usize) -> Result<String> {
+    if docs.is_empty() || docs.len() > MAX_DOCS || query.len() > QUERY_MAX || budget == 0 || budget > BUDGET_MAX {
+        return Err("invalid bundle size, query, or budget".into());
+    }
+    if docs.iter().map(|d| d.source.len()).sum::<usize>() > CORPUS_MAX { return Err("corpus byte limit".into()); }
+    let mut terms: Vec<_> = words(query).map(str::to_lowercase).collect();
+    terms.sort_unstable();
+    terms.dedup();
+    if terms.is_empty() && docs.iter().all(|d| d.pin_ranges == "-") { return Err("empty bundle query and pins".into()); }
+    let mut all = vec![];
+    let mut mandatory = vec![];
+    let mut out = String::from("EXODEX-BUNDLE-1\n");
+    let mut line_count = 0;
+    for (di,d) in docs.iter().enumerate() {
+        if !valid_alias(d.alias) || docs[..di].iter().any(|prior| prior.alias == d.alias) {
+            return Err("invalid or duplicate source alias".into());
+        }
+        let ls = lines(d.source)?;
+        line_count += ls.len();
+        if line_count > CORPUS_LINES { return Err("corpus line limit".into()); }
+        let p = pins(d.pin_ranges, ls.len())?;
+        for i in p { mandatory.push((di,i)); }
+        if mandatory.len() > 256 { return Err("too many bundle pins".into()); }
+        out.push_str(&format!("source={}\tid={}\tbytes={}\tlines={}\n", d.alias, fingerprint(d.source), d.source.len(), ls.len()));
+        all.push(ls);
+    }
+    if out.len() > budget { return Err("bundle headers exceed byte budget".into()); }
+    let mut chosen: Vec<Vec<bool>> = all.iter().map(|ls| vec![false; ls.len()]).collect();
+    for (di,i) in mandatory {
+        let entry = bundle_record(docs[di].alias, i, all[di][i]);
+        if out.len() + entry.len() > budget { return Err("mandatory bundle context exceeds budget".into()); }
+        out.push_str(&entry);
+        chosen[di][i] = true;
+    }
+    // Global rank by number of query terms, interleave files at equal score.
+    // No duplicated content emitted for a pinned line.
+    let mut ranked = vec![];
+    for (di,ls) in all.iter().enumerate() {
+        let mut local: Vec<_> = ls.iter().enumerate().filter_map(|(i,line)| {
+            if chosen[di][i] { return None; }
+            let s = score(line, &terms);
+            (s > 0).then_some((std::cmp::Reverse(s), i))
+        }).collect();
+        local.sort_unstable();
+        for (rank,(s,i)) in local.into_iter().enumerate() { ranked.push((s,rank,di,i)); }
+    }
+    ranked.sort_unstable();
+    for (_,_,di,i) in ranked {
+        let entry = bundle_record(docs[di].alias, i, all[di][i]);
+        if out.len() + entry.len() <= budget { out.push_str(&entry); }
+    }
+    Ok(out)
+}
+struct ManifestEntry { alias: String, path: String, pins: String }
+fn parse_manifest(text: &str) -> Result<Vec<ManifestEntry>> {
+    let mut entries: Vec<ManifestEntry> = vec![];
+    if text.len() > MAX_BYTES { return Err("manifest exceeds size limit".into()); }
+    for line in text.lines().filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        let fields: Vec<_> = line.split('\t').collect();
+        let [alias,path,pins] = fields.as_slice() else { return Err("manifest row must be ALIAS TAB PATH TAB PINS".into()); };
+        if !valid_alias(alias) || path.is_empty() || path.len() > 1024 || entries.iter().any(|e| e.alias == *alias) {
+            return Err("invalid manifest alias/path".into());
+        }
+        entries.push(ManifestEntry { alias: alias.to_string(), path: path.to_string(), pins: pins.to_string() });
+        if entries.len() > MAX_DOCS { return Err("manifest source count exceeded".into()); }
+    }
+    if entries.is_empty() { return Err("manifest empty".into()); }
+    Ok(entries)
+}
+pub(super) fn bundle_from_manifest(manifest: &str, query: &str, budget: usize) -> Result<String> {
+    let entries = parse_manifest(&read_bounded(manifest)?)?;
+    let mut source_bytes = 0;
+    let mut sources = vec![];
+    for e in &entries {
+        let source = read_source(&e.path)?;
+        source_bytes += source.len();
+        if source_bytes > CORPUS_MAX { return Err("corpus byte limit".into()); }
+        sources.push(source);
+    }
+    let docs: Vec<_> = entries.iter().zip(&sources).map(|(e,s)| Document { alias: &e.alias, source: s, pin_ranges: &e.pins }).collect();
+    pack_bundle(&docs, query, budget)
+}
+pub(super) fn bundle_page(manifest: &str, alias: &str, id: &str, start: usize, end: usize, budget: usize) -> Result<String> {
+    let entries = parse_manifest(&read_bounded(manifest)?)?;
+    let entry = entries.iter().find(|e| e.alias == alias).ok_or("alias not in manifest")?;
+    page(&read_source(&entry.path)?, id, start, end, budget)
+}
+pub(super) fn bundle_bench() -> Result<String> {
+    let docs = [
+        Document { alias: "registry", source: include_str!("registry.rs"), pin_ranges: "-" },
+        Document { alias: "protocol", source: include_str!("protocol.rs"), pin_ranges: "-" },
+        Document { alias: "runtime", source: include_str!("main.rs"), pin_ranges: "-" },
+    ];
+    let gold = [
+        (0, "if inspected >= s.budget"),
+        (0, "s.budget -= inspected"),
+        (1, "proposal exceeds authorized depth"),
+        (1, "proposal operation outside authorized scope"),
+        (2, "declared task budgets exceed batch budget"),
+    ];
+    let budget = 4096;
+    let query = "budget inspected proposal authorized depth scope batch";
+    let result = pack_bundle(&docs, query, budget)?;
+    let mut hit = 0;
+    // Naive prefix baseline uses the SAME byte allowance and per-line
+    // address format, with the same headers, before scoring any relevance.
+    let mut baseline = String::from("EXODEX-BUNDLE-1\n");
+    for d in &docs { baseline.push_str(&format!("source={}\tid={}\tbytes={}\tlines={}\n", d.alias, fingerprint(d.source), d.source.len(), lines(d.source)?.len())); }
+    'outer: for d in &docs {
+        for (i,l) in lines(d.source)?.iter().enumerate() {
+            let r = bundle_record(d.alias,i,l);
+            if baseline.len() + r.len() > budget { break 'outer; }
+            baseline.push_str(&r);
+        }
+    }
+    let mut baseline_hit = 0;
+    for (di,needle) in gold {
+        let d = &docs[di];
+        let ls = lines(d.source)?;
+        let (i,l) = ls.iter().enumerate().find(|(_,l)| l.contains(needle)).ok_or("benchmark anchor absent")?;
+        let record = bundle_record(d.alias,i,l);
+        if result.lines().any(|l| l == record.trim_end_matches('\n')) { hit += 1; }
+        if baseline.lines().any(|l| l == record.trim_end_matches('\n')) { baseline_hit += 1; }
+        // Independently recover each actual source line at its exact address.
+        if !page(d.source, &fingerprint(d.source), i+1, i+1, 1024)?.contains(&line_record(i,l)) {
+            return Err("bundle benchmark page recovery failed".into());
+        }
+    }
+    if hit != gold.len() || result.len() > budget || hit <= baseline_hit { return Err(format!("bundle benchmark failed: ranked={hit}, prefix={baseline_hit}")); }
+    Ok(format!("bundle_bench files={} corpus_bytes={} packed_bytes={} budget={} ranked_recall={hit}/{} prefix_recall={baseline_hit}/{} provider_calls=0", docs.len(), docs.iter().map(|d|d.source.len()).sum::<usize>(), result.len(), budget, gold.len(), gold.len()))
+}
+
+#[cfg(test)]
+mod bundle_tests {
+    use super::*;
+    #[test] fn shared_budget_pins_and_aliases() {
+        let docs = [Document {alias:"a",source:"pin alpha\nbudget foo\n",pin_ranges:"1"}, Document {alias:"b",source:"pin beta\nbudget bar\n",pin_ranges:"1"}];
+        let packed = pack_bundle(&docs, "budget", 256).unwrap();
+        assert!(packed.len() <= 256 && packed.contains("@a:L1\tpin alpha") && packed.contains("@b:L1\tpin beta"));
+        assert!(pack_bundle(&docs, "budget", 30).is_err());
+        let duplicate = [Document {alias:"a",source:"x",pin_ranges:"-"}, Document {alias:"a",source:"y",pin_ranges:"-"}];
+        assert!(pack_bundle(&duplicate, "budget", 256).is_err());
+    }
+    #[test] fn manifest_rejects_ambiguous_alias() {
+        assert!(parse_manifest("a\tfile1\t-\na\tfile2\t-").is_err());
+        assert!(parse_manifest("../x\tfile1\t-").is_err());
+        assert!(parse_manifest("a\tfile1\t-").is_ok());
+    }
+    #[test] fn ranked_real_corpus() { assert!(bundle_bench().unwrap().contains("ranked_recall=5/5")); }
+}

@@ -29,3 +29,5 @@ jobs:
           cargo run --offline -- accept examples/log-key.tsv examples/manual-proposal.tsv "$RUNNER_TEMP/provider-registry"
       - run: cargo run --release --offline -- benchmark "$RUNNER_TEMP/exodex-bench"
       - run: cargo run --release --offline -- context-bench
+      - run: cargo run --release --offline -- bundle-bench
+      - run: cargo run --offline -- bundle examples/context-manifest.tsv 4096 'budget inspected proposal authorized depth scope batch'
