@@ -1,0 +1,18 @@
+# Synthetic log classification key; input is literal text including spaces.
+depth	6
+budget	20000
+op	trim
+op	lower
+op	upper
+op	collapse
+op	dash
+op	underscore
+op	strip-error
+op	strip-warn
+op	strip-info
+train	 ERROR:  Disk   Full 	disk-full
+train	ERROR:   NETWORK Timeout 	network-timeout
+train	ERROR:permission denied	permission-denied
+holdout	 error:  Cache  Miss 	cache-miss
+holdout	ERROR:  Service   Unavailable	service-unavailable
+holdout	 error: CPU Hot 	cpu-hot

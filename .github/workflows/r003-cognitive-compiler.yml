@@ -1,0 +1,26 @@
+name: R003 Cognitive Compiler
+on:
+  push:
+    paths:
+      - 'prototypes/r003-cognitive-compiler/**'
+      - '.github/workflows/r003-cognitive-compiler.yml'
+  pull_request:
+    paths:
+      - 'prototypes/r003-cognitive-compiler/**'
+      - '.github/workflows/r003-cognitive-compiler.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: prototypes/r003-cognitive-compiler
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustc --version && cargo --version
+      - run: cargo test --offline
+      - run: |
+          cargo run --offline -- compile examples/log-key.tsv "$RUNNER_TEMP/log-key.ability"
+          test "$(cargo run --offline --quiet -- apply "$RUNNER_TEMP/log-key.ability" ' ERROR:  Disk   Full ')" = disk-full

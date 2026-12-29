@@ -1,0 +1,32 @@
+# Exodex Cognitive Compiler R003 (experiment)
+
+A provider-independent, std-only Rust prototype of intent compilation: a model or human emits a bounded declarative search specification, the runtime searches a finite grammar, qualifies the first minimum-operation training match against independent holdout cases, and serializes a reusable ability. No generated executable code, shell calls, provider calls or network access.
+
+## Run
+
+From this directory, with Rust stable (edition 2021):
+
+```sh
+cargo test --offline
+cargo run --offline -- compile examples/log-key.tsv /tmp/exodex-log-key.ability
+cargo run --offline -- apply /tmp/exodex-log-key.ability ' ERROR:  Service   Unavailable '
+```
+
+Use a new output path each time; compilation refuses to overwrite an existing ability. A model-authored spec consists of tab-separated op, depth, budget, train, and holdout rows. The examples are synthetic, not actual model output. The test asserts a nontrivial search (>100 candidates) and deterministic reuse. No live provider integration or measured monetary savings yet.
+
+## Contract
+
+- Candidate order: increasing operation count, then declared op order. Candidate budget ≤20,000; depth ≤8; input and spec size bounded. Identity is a valid zero-operation program.
+- Search uses training examples only; the first training-perfect candidate must pass holdout, otherwise compilation fails closed. No adaptive holdout retries. There is no claim of correctness on all future inputs.
+- Serialized abilities are versioned, restricted to the known pure string operations. Reuse does not use the model; qualification depends on the caller supplying meaningful, independent examples. The artifact is not signed or a durable transactional store.
+- Output is not overwritten. Crash-safe publication, provenance and automatic ability registry are follow-ups; do not use in production or interpret an arbitrary artifact as independently qualified.
+- Provider budget is exactly zero within the executable, so this demonstrates the execution half of intent compilation only. A model call, real task benchmark, and an independent evaluation of generalization are still needed.
+
+## Next gates
+
+1. Add typed task domains and machine-generated specs via authorized provider adapters, count actual provider calls and tokens.
+2. Compare against a direct model-only baseline on a fixed unseen corpus, with end-to-end cost and runtime.
+3. Add content-addressed registry, provenance, independent validators and atomic publication; integrate with conversation DAG via an agreed contract, not a second journal.
+4. Permit sandboxed external evaluators only after separate security and budget design.
+
+This is isolated from R001/R002 and uses no ExoUI or private source.
