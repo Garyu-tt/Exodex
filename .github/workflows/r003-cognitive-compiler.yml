@@ -23,3 +23,8 @@ jobs:
       - run: |
           cargo run --offline -- batch examples/compose-batch.tsv "$RUNNER_TEMP/compose-registry" 22 | tee "$RUNNER_TEMP/batch-receipt"
           grep -Eq 'task=3 .*reused=true searched=0 .*composed=2' "$RUNNER_TEMP/batch-receipt"
+      - run: |
+          cargo run --offline -- request examples/log-key.tsv > "$RUNNER_TEMP/provider-request"
+          ! grep -q 'Cache  Miss' "$RUNNER_TEMP/provider-request"
+          cargo run --offline -- accept examples/log-key.tsv examples/manual-proposal.tsv "$RUNNER_TEMP/provider-registry"
+      - run: cargo run --release --offline -- benchmark "$RUNNER_TEMP/exodex-bench"

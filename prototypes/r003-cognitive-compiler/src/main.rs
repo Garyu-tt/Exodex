@@ -1,6 +1,8 @@
 use std::{env, fs::{self, OpenOptions}, io::{Read, Write}, process::ExitCode};
 
 mod registry;
+mod protocol;
+mod benchmark;
 
 type Result<T> = std::result::Result<T, String>;
 const MAX_BYTES: usize = 65_536;
@@ -161,6 +163,17 @@ fn run(args: &[String]) -> Result<()> {
             println!("id={} reused={} searched={} inspected={} composed={} provider_calls=0", r.id, r.reused, r.searched, r.inspected, r.composed);
             Ok(())
         }
+        [cmd, task] if cmd == "request" => {
+            print!("{}", protocol::request(&read_bounded(task)?)?);
+            Ok(())
+        }
+        [cmd, task, proposal, dir] if cmd == "accept" => {
+            let spec = protocol::accept(&read_bounded(task)?, &read_bounded(proposal)?)?;
+            let r = registry::learn(&spec, std::path::Path::new(dir))?;
+            println!("id={} reused={} searched={} inspected={} composed={} provider_calls_in_runtime=0", r.id, r.reused, r.searched, r.inspected, r.composed);
+            Ok(())
+        }
+        [cmd, dir] if cmd == "benchmark" => benchmark::run_bench(std::path::Path::new(dir)),
         [cmd, manifest, dir, total] if cmd == "batch" => {
             let total = total.parse().map_err(|_| "invalid batch budget")?;
             let text = read_bounded(manifest)?;
@@ -182,7 +195,7 @@ fn run(args: &[String]) -> Result<()> {
             println!("{}", registry::describe(std::path::Path::new(dir), id)?);
             Ok(())
         }
-        _ => Err("usage: exodex-cognitive-compiler compile SPEC ABILITY | apply ABILITY INPUT | learn SPEC REGISTRY | recall REGISTRY ID INPUT | describe REGISTRY ID | batch MANIFEST REGISTRY TOTAL_BUDGET".into()),
+        _ => Err("usage: exodex-cognitive-compiler compile SPEC ABILITY | apply ABILITY INPUT | learn SPEC REGISTRY | recall REGISTRY ID INPUT | describe REGISTRY ID | batch MANIFEST REGISTRY TOTAL_BUDGET | request TASK | accept TASK PROPOSAL REGISTRY | benchmark NEW_DIRECTORY".into()),
     }
 }
 fn main() -> ExitCode {

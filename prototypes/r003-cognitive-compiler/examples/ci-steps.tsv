@@ -1,0 +1,20 @@
+# Public GitHub Actions step names, deduplicated across cohorts.
+exodex	Set up job
+exodex	Run actions/checkout@v4
+exodex	Run rustc --version && cargo --version
+exodex	Run cargo test --offline
+exodex	Run cargo run --offline -- compile examples/log-key.tsv "$RUNNER_TEMP/log-key.ability"
+exodex	Run cargo run --offline -- batch examples/compose-batch.tsv "$RUNNER_TEMP/compose-registry" 22 | tee "$RUNNER_TEMP/batch-receipt"
+exodex	Post Run actions/checkout@v4
+exodex	Complete job
+exoui	Run actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+exoui	Obtain separate, pinned compatibility source
+exoui	Configure external GPL consumer fixture
+exoui	Build compatibility fixture
+exoui	Verify the consumer boundary
+exoui	Post Obtain separate, pinned compatibility source
+exoui	Post Run actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+exoui	Configure
+exoui	Verify vector source provenance and generated output
+exoui	Build
+exoui	Component behavior, dialog lifecycle, and installed package

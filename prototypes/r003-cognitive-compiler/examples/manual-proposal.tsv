@@ -1,0 +1,6 @@
+op	trim
+op	lower
+op	strip-error
+op	collapse
+op	dash
+depth	5

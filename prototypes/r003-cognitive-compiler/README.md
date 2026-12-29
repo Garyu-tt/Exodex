@@ -72,3 +72,38 @@ are validated before execution. The batch stops on the first failure;
 previously accepted tasks remain committed. This is an interface for receiving
 one model-produced batch, not an actual provider invocation. The demo is
 hand-authored. All operations remain pure string transformations.
+
+## R006: one-response provider boundary and real engineering benchmark
+
+```sh
+cargo run --offline -- request examples/log-key.tsv > /tmp/exodex-request.txt
+# Pass this request to one explicitly authorized model using its official interface.
+# Supply the model response as proposal.tsv; never send holdout data to the model.
+# Manual fixture for offline testing:
+cargo run --offline -- accept examples/log-key.tsv examples/manual-proposal.tsv /tmp/exodex-provider-registry
+cargo run --offline -- benchmark /tmp/exodex-benchmark-new
+```
+
+The provider-neutral request/accept interface deliberately does not launch an
+arbitrary command or reach a network. The operator supplies the one authorized
+response, containing only an ordered subset of known operations and optional
+depth. It cannot replace tests, increase budget/depth, execute commands, or add
+operations outside the task allowlist. The host retains the independent holdout.
+Only nonsecret data should be given to the provider. The runtime records zero
+provider calls because it makes none itself; the external provider's requests,
+tokens and cost are not measured. The checked in response is hand-authored.
+
+The benchmark uses exact public step labels from GitHub Actions run
+[Exodex 52619207847](https://github.com/Garyu-tt/Exodex/actions/runs/52619207847)
+and [ExoUI 50401369004](https://github.com/Garyu-tt/ExoUI/actions/runs/50401369004),
+deduplicated globally. It constructs canonical diagnostic grouping keys
+(ascii lowercase + whitespace collapsed to a separator; not filenames or
+unique IDs). 19 real labels: four training and 15 held-out, plus one synthetic
+training guard for extra whitespace. Cold uses a separate empty registry per
+cohort, warm uses a shared registry. A direct Rust oracle provides the expected
+keys and an ordinary algorithm baseline. The benchmark checks every result
+against that oracle, then reports candidate counts and wall-clock timings
+(including registry operations on cold/warm paths). Small fixture timings are
+informational; counts measure candidate evaluation, not saved LLM calls.
+The fixture is public and contains step labels, not private log contents.
+No production integration, direct LLM baseline, or token/cost claim yet.
