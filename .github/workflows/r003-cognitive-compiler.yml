@@ -10,11 +10,19 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      EXODEX_FRONTEAR_DIR: ${{ github.workspace }}/_frontear
     defaults:
       run:
         working-directory: prototypes/r003-cognitive-compiler
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Garyu-tt/Frontear
+          ref: 7c81719a023a091aa9fe73d9a84a7896ae2d220a
+          path: _frontear
+          persist-credentials: false
       - run: rustc --version && cargo --version
       - run: cargo test --offline
       - run: |
@@ -46,15 +54,10 @@ jobs:
           target/release/exodex-cognitive-compiler autotrain-demo "$RUNNER_TEMP/autotrain-state" | tee "$RUNNER_TEMP/autotrain-restart"
           grep -Eq '^autotrain tasks=2 reused=2 new=0 candidates=0 ' "$RUNNER_TEMP/autotrain-restart"
           target/release/exodex-cognitive-compiler status "$RUNNER_TEMP/autotrain-state" > "$RUNNER_TEMP/exodex-status.json"
-      - uses: actions/checkout@v4
-        with:
-          repository: Garyu-tt/Frontear
-          ref: 7c81719a023a091aa9fe73d9a84a7896ae2d220a
-          path: _frontear
-          persist-credentials: false
       - run: |
           node scripts/frontear-bridge.mjs "$GITHUB_WORKSPACE/_frontear" "$RUNNER_TEMP/exodex-status.json" | tee "$RUNNER_TEMP/exodex-layout.json"
           node -e 'const l=require(process.argv[1]); if(l.fixes!==0 || l.items.length!==3 || l.layout.length!==3) process.exit(1)' "$RUNNER_TEMP/exodex-layout.json"
+      - run: python3 scripts/disk-smoke.py target/release/exodex-cognitive-compiler "$RUNNER_TEMP/exodisk-smoke"
       - uses: actions/upload-artifact@v4
         with:
           name: exodex-cognitive-compiler-linux-x64
@@ -66,11 +69,19 @@ jobs:
   windows-package:
     runs-on: windows-latest
     timeout-minutes: 10
+    env:
+      EXODEX_FRONTEAR_DIR: ${{ github.workspace }}/_frontear
     defaults:
       run:
         working-directory: prototypes/r003-cognitive-compiler
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Garyu-tt/Frontear
+          ref: 7c81719a023a091aa9fe73d9a84a7896ae2d220a
+          path: _frontear
+          persist-credentials: false
       - run: cargo build --release --offline
       - run: |
           $bin = "target/release/exodex-cognitive-compiler.exe"
@@ -83,6 +94,8 @@ jobs:
           if (-not ($replay -match '^autotrain tasks=2 reused=2 new=0 candidates=0 ')) { exit 1 }
           & $bin status $registry
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - run: python scripts/disk-smoke.py target/release/exodex-cognitive-compiler.exe "$env:RUNNER_TEMP/exodisk-smoke"
+      - run: Get-FileHash target/release/exodex-cognitive-compiler.exe -Algorithm SHA256
       - uses: actions/upload-artifact@v4
         with:
           name: exodex-cognitive-compiler-windows-x64

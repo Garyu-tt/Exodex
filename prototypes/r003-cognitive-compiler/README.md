@@ -259,3 +259,65 @@ It returns the verified presentation plan as JSON; GUI mounting, live
 provider binding, and durable Frontear neural weights are not implemented.
 The bridge requires a trusted local Frontear checkout and Node 20+.
 No new ExoUI shell or provider is introduced. R001/R002 remain untouched.
+
+
+## R011: local ExoDisk and agent mailbox
+
+The release binary can be double-clicked. It uses
+`%USERPROFILE%\Exodex\Exodex.exodisk` on Windows or
+`$HOME/Exodex/Exodex.exodisk` on other systems and opens a browser dashboard
+on a randomly allocated **loopback-only** port. ExoDisk is a directory-backed
+logical file system, not a kernel filesystem or mounted virtual block device.
+Back it up with the application stopped. No administrator rights, autostart
+service, firewall change, raw drive access, or new renderer is required.
+On packaged CI builds the pinned public Frontear ranking and verification
+modules are embedded from the separate checkout; a source-only build without
+EXODEX_FRONTEAR_DIR shows an explicitly labelled deterministic list instead.
+
+The disk has FORMAT, registry, inbox, outbox, commands, claims, receipts and
+scratch directories. Immutable records are published with exclusive temporary
+files and no-overwrite hard links. Up to 128 messages and commands, 4096 bytes
+per message, 16384 per reply, and 65536 per command. The trusted local disk
+is not an encryption or adversarial filesystem boundary. No garbage collection
+or crash-durability guarantee beyond the publication protocol. The worker
+claims each command before execution and never automatically retries a claim;
+a stale worker.lock requires operator inspection before recovery. Close the
+EXE to stop the viewer and worker. No background service is installed.
+
+```
+Exodex.exe disk-init ROOT
+Exodex.exe disk-serve ROOT
+Exodex.exe disk-status ROOT
+Exodex.exe disk-message ROOT MESSAGE_FILE
+Exodex.exe disk-command ROOT COMMAND_FILE
+Exodex.exe disk-pump ROOT
+```
+
+The viewer sends messages into inbox and displays outbox, validated registry
+objects and command receipts. The assistant can read status and enqueue
+commands using the same CLI on an authorized connected computer. A command
+file starts with EXODEX-COMMAND-1, a verb line, a blank line and optional
+payload. The exact allowed verb lines are:
+
+- `ping` (empty payload)
+- `demo` (empty payload; bounded built-in training)
+- `learn<TAB>BUDGET` (complete qualified batch plan as payload)
+- `reply<TAB>MESSAGE_ID` (reply text as payload)
+- `codex<TAB>MESSAGE_ID` (empty payload; one explicit CLI invocation)
+
+The Codex command uses the installed official CLI and its existing account,
+read-only sandbox, explicit working directory, and ephemeral session. It
+passes only the message and typed registry status in the prompt, requests a
+text reply and does not execute model-proposed commands. It may consume the
+account allowance; only explicitly queued requests invoke it. This is a
+separate agent invocation, not automatic delivery into an existing ChatGPT
+conversation. A non-success, timeout or already claimed command is not retried.
+The standard runtime makes zero provider calls unless a codex command is
+explicitly executed. No credential extraction or account-limit bypass.
+The dashboard's write endpoints require loopback Host, same Origin and
+a custom header; no public network listener or CORS. Local trusted processes
+can still access the disk. No arbitrary shell/runtime commands are accepted.
+
+CI checks the actual release binary's loopback dashboard, embedded Frontear
+assets, cross-origin rejection, message reply, queued training, and restart
+readback on Linux and Windows. CI uses a manual reply, not a live LLM.
