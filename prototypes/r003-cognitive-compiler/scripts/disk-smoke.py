@@ -91,3 +91,28 @@ assert all(r[3] == "ok" for r in rows if r[0]=="command")
 assert read_wire() == rows
 print("native_ipc stdin=PASS unicode=PASS bounded=PASS receipts=PASS restart=PASS provider_calls=0")
 
+
+# Plugin revisions are an independent bounded local interface.
+def modules():
+    lines=native("disk-module-status").splitlines()
+    assert lines.pop(0)=="EXODEX-MODULES-1"
+    result={}
+    for line in lines:
+        kind,*encoded=line.split("\t")
+        row=[bytes.fromhex(x).decode("utf-8") for x in encoded]
+        if kind=="module": result[row[0]]=[int(row[1]),[]]
+        elif kind=="view": result[row[0]][1].append(row[1:])
+        else: raise AssertionError(kind)
+    return result
+before=modules()
+assert set(before)=={"home","agents","projects","automations","settings"}
+change="EXODEX-MODULE-1\nmodule\thome\nrevision\t2\nview\tchat\tHot-reloaded chat\tchat\tsend"
+native("disk-module-install",change)
+after=modules()
+assert after["home"]==[2,[["chat","Hot-reloaded chat","chat","send"]]]
+assert all(after[k]==before[k] for k in before if k!="home")
+native("disk-module-install",change,ok=False)
+native("disk-module-install",change.replace("revision\t2","revision\t3").replace("chat\tsend","chat\tshell"),ok=False)
+assert modules()==after
+assert read_wire()==rows
+print("modules independent=PASS monotonic=PASS invalid_capability=DENIED disk_unchanged=PASS provider_calls=0")

@@ -34,7 +34,7 @@ fn path(root:&Path,kind:&str,id:&str)->Result<PathBuf>{
     if !valid_id(id){return Err("invalid record id".into())}
     Ok(root.join(kind).join(format!("{id}.txt")))
 }
-fn publish(p:&Path,text:&str)->Result<()>{
+pub(super) fn publish(p:&Path,text:&str)->Result<()>{
     let parent=p.parent().ok_or("invalid record path")?;
     let temp=parent.join(format!(".tmp-{}",id()));
     let mut f=OpenOptions::new().write(true).create_new(true).open(&temp).map_err(|e|e.to_string())?;
@@ -72,7 +72,7 @@ pub(super) fn init(root:&Path)->Result<()>{
     let marker=root.join("FORMAT");
     if marker.exists(){if read(&marker,128)?!=MARKER{return Err("unknown disk version".into())}}
     else{publish(&marker,MARKER)?}
-    for kind in ["registry","inbox","outbox","commands","claims","receipts","scratch","providers","specs"]{
+    for kind in ["registry","inbox","outbox","commands","claims","receipts","scratch","providers","specs","plugins"]{
         let d=root.join(kind);fs::create_dir_all(&d).map_err(|e|e.to_string())?;dir_ok(&d)?;
     }
     Ok(())
@@ -253,7 +253,7 @@ pub(super) fn state(root:&Path)->Result<String>{
 
 /** Versioned native-host wire format. Fields are hexadecimal UTF-8; the UI
  * has no access to arbitrary disk paths, raw task holdouts or provider secrets. */
-fn native_row(out:&mut String,kind:&str,fields:&[&str]){
+pub(super) fn native_row(out:&mut String,kind:&str,fields:&[&str]){
     use std::fmt::Write as _;
     out.push_str(kind);
     for field in fields {

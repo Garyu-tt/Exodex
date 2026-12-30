@@ -6,6 +6,7 @@ mod benchmark;
 mod context;
 mod autopilot;
 mod disk;
+mod plugins;
 mod provider;
 mod viewer;
 
@@ -155,6 +156,12 @@ fn native_input()->Result<String>{
 fn run(args: &[String]) -> Result<()> {
     match args {
         [] => Err("Launch the native Exodex host, or use an explicit CLI command. disk-serve is a legacy diagnostic.".into()),
+        [cmd, root] if cmd == "disk-module-status" => {
+            print!("{}",plugins::wire(std::path::Path::new(root))?);Ok(())
+        }
+        [cmd, root] if cmd == "disk-module-install" => {
+            println!("{}",plugins::install(std::path::Path::new(root),&native_input()?)?);Ok(())
+        }
         [cmd, root] if cmd == "disk-native-state" => {
             print!("{}",disk::native_state(std::path::Path::new(root))?);Ok(())
         }
@@ -284,7 +291,7 @@ fn run(args: &[String]) -> Result<()> {
             println!("{}", registry::describe(std::path::Path::new(dir), id)?);
             Ok(())
         }
-        _ => Err("usage: exodex-cognitive-compiler compile SPEC ABILITY | apply ABILITY INPUT | learn SPEC REGISTRY | recall REGISTRY ID INPUT | describe REGISTRY ID | batch MANIFEST REGISTRY TOTAL_BUDGET | request TASK | accept TASK PROPOSAL REGISTRY | benchmark NEW_DIRECTORY | context SOURCE BYTES QUERY PINS | page SOURCE ID START END BYTES | context-bench | bundle MANIFEST BYTES QUERY | bundle-page MANIFEST ALIAS ID START END BYTES | bundle-bench | session MANIFEST TOTAL_BYTES | session-bench | autotrain PLAN REGISTRY TOTAL_BUDGET | autotrain-demo REGISTRY | autotrain-bench NEW_DIRECTORY | status REGISTRY | disk-init ROOT | disk-serve ROOT | disk-status ROOT | disk-message ROOT TEXT_FILE | disk-command ROOT COMMAND_FILE | disk-pump ROOT | disk-provider ROOT MODEL | disk-native-state ROOT | disk-native-message ROOT | disk-native-command ROOT | disk-native-provider ROOT".into()),
+        _ => Err("usage: exodex-cognitive-compiler compile SPEC ABILITY | apply ABILITY INPUT | learn SPEC REGISTRY | recall REGISTRY ID INPUT | describe REGISTRY ID | batch MANIFEST REGISTRY TOTAL_BUDGET | request TASK | accept TASK PROPOSAL REGISTRY | benchmark NEW_DIRECTORY | context SOURCE BYTES QUERY PINS | page SOURCE ID START END BYTES | context-bench | bundle MANIFEST BYTES QUERY | bundle-page MANIFEST ALIAS ID START END BYTES | bundle-bench | session MANIFEST TOTAL_BYTES | session-bench | autotrain PLAN REGISTRY TOTAL_BUDGET | autotrain-demo REGISTRY | autotrain-bench NEW_DIRECTORY | status REGISTRY | disk-init ROOT | disk-serve ROOT | disk-status ROOT | disk-message ROOT TEXT_FILE | disk-command ROOT COMMAND_FILE | disk-pump ROOT | disk-provider ROOT MODEL | disk-module-status ROOT | disk-module-install ROOT | disk-native-state ROOT | disk-native-message ROOT | disk-native-command ROOT | disk-native-provider ROOT".into()),
     }
 }
 fn main() -> ExitCode {

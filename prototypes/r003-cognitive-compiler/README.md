@@ -427,3 +427,82 @@ The headless native smoke exercises the real core process, persists a message
 and qualified abilities, and composes all five actual ExoUI surfaces; it is
 not a physical GPU screenshot or live model integration test.
 
+
+## R015 — shared native shell and independently updatable modules
+
+The host now consumes ExoUI's existing `computeShellLayout`, client chrome,
+navigation, inputs, theme and controls, following the EmergMesh Companion
+0.5.0 reference. It uses the canonical five-root layout, section context pane,
+workspace and status bar. Navigation hit geometry and actual text scene
+bounds are tested at two DIP dimensions. The previous 40-DIP nav rows were
+incorrect for the tall navigation widget.
+
+### Workspace map
+
+| Root | Available views in this prototype | Reserved (no backend yet) |
+| --- | --- | --- |
+| Home | Chat/mailbox, changes (command journal), memory (qualified abilities), automations (queue) | Conversation DAG/graph, actual multi-turn branch model |
+| Agents | Configured provider, provider settings, execution history | Agent lifecycle, teams, templates, streaming |
+| Projects | Local workspace, qualified abilities, task queue | Repository/files/terminal/artifacts and isolated engineering execution |
+| Automations | Active queue, bounded training/specification, history | Scheduled, workflows, triggers |
+| Settings | Providers, plugins, storage, appearance, diagnostics | Accounts, tools/MCP, permission administration, release UI |
+
+Reserved views are explicitly labeled as not connected when opened. In particular
+this is not yet a replacement for the official Codex engineering agent; the
+existing approved provider adapter cannot be upgraded into arbitrary shell/file
+execution through plugin data. No live provider calls are part of the tests.
+
+### Hot reload: UI/behavior modules
+
+Five default module manifests are built into the Rust core. A local authorized
+operator or agent can inspect them and install a new manifest through the same
+CLI it already uses against ExoDisk:
+
+```powershell
+$root = "$env:USERPROFILE\Exodex\Exodex.exodisk"
+& .\Exodex-core.exe disk-module-status $root
+Get-Content -Raw .\home-v2.tsv | & .\Exodex-core.exe disk-module-install $root
+```
+
+Manifest is strict UTF-8 TSV (actual TAB separators):
+
+```text
+EXODEX-MODULE-1
+module	home
+revision	2
+view	chat	Chat workspace	chat	send,ask,qualify
+view	memory	Learned abilities	abilities	
+```
+
+Only the known five roots, bounded view IDs/labels/count and known view kinds
+and capabilities are accepted. Module manifests cannot introduce executable
+paths, expand provider authorization or add arbitrary shell commands. A
+revision is immutable and monotonically increasing; rollback requires a new
+revision with the older contents. The host polls modules separately from disk
+state, applies only changed revisions, and retains other view selections,
+message selection and drafts. This also means the operator can independently
+reconfigure allowed view actions without recompiling. A bad update is rejected
+before publication; if discovery detects corrupt disk input the host retains
+its last validated module snapshot and displays the error under diagnostics.
+The app provides a local manifest editor in Settings / Plugins.
+
+### Hot swap: executable worker components
+
+The native host starts an isolated CLI process per service request, not a
+linked Rust library. It resolves a versioned worker at each invocation.
+Default workers all use the packaged `Exodex-core.exe`. An authorized local
+release installer may stage and verify a protocol-compatible new worker
+in the application directory's `workers/` directory. Roles are fixed:
+`mailbox` (state/message), `commands` (enqueue/pump), `providers` (provider
+configuration), `modules` (module registry). To activate e.g. modules
+generation 000002, stage `workers/Exodex-core-modules-r000002.exe`, verify
+its build provenance/checksum and isolated smoke against a test disk, then
+atomically publish `workers/modules.active` containing only `000002\n`.
+The next invocation uses the new executable; other roles and already running
+children keep their generation. Keep old files until running children finish.
+Missing/invalid selections fail closed. Selectors are trusted install-side
+files, never controlled by model output, ExoDisk commands or module manifests.
+This is a local trusted deployment boundary, not sandboxing or signed update
+distribution. No native DLL unload, automatic code generation, or network
+updater is claimed. Smoke uses a known binary copied to a versioned name to
+verify actual route switching, not a new independently implemented engine.
