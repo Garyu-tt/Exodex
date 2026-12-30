@@ -57,6 +57,13 @@ Event claim(std::string id, std::string branch, std::string parent, ParticipantI
 }
 Status put(Store& s, Event e) { return s.submit(std::move(e)).status; }
 
+StoreOptions at(const fs::path& path, bool fsync) {
+    StoreOptions o;
+    o.journal = path;
+    o.fsync = fsync;
+    return o;
+}
+
 fs::path tempJournal(const char* name) {
     auto p = fs::temp_directory_path() / (std::string("exodex-r002-") + name + "-" +
                                           std::to_string(std::rand()) + ".journal");
@@ -185,7 +192,7 @@ void testConcurrentAppendNoLostUpdates() {
     const auto path = tempJournal("concurrent");
     constexpr int kThreads = 8, kEach = 200;
     {
-        Store s({path, false});
+        Store s(at(path, false));
         CHECK(put(s, ev("root", "main", {}, EventKind::Root, Human)) == Status::Ok);
         std::atomic<int> stale{0};
         std::vector<std::thread> threads;
@@ -216,7 +223,7 @@ void testConcurrentAppendNoLostUpdates() {
         std::cout << "  concurrent: " << kThreads << "x" << kEach << " appends, " << stale.load()
                   << " stale-head retries\n";
     }
-    Store reopened({path, false});
+    Store reopened(at(path, false));
     CHECK(reopened.size() == 1 + kThreads * kEach);
     CHECK(reopened.recoveredTruncatedBytes() == 0);
     fs::remove(path);
@@ -227,7 +234,7 @@ void testCrashReplayIdempotency() {
     std::uint64_t digest = 0;
     std::uintmax_t cleanSize = 0;
     {
-        Store s({path, true});
+        Store s(at(path, true));
         seed(s);
         CHECK(put(s, claim("ca", "branch-a", "fa", AgentA, "k", "v", true)) == Status::Ok);
         CHECK(put(s, ev("m3", "main", {"m2"}, EventKind::Message, Human, "before crash")) == Status::Ok);
@@ -241,7 +248,7 @@ void testCrashReplayIdempotency() {
         out.write(torn, sizeof torn);
     }
     {
-        Store s({path, true});
+        Store s(at(path, true));
         CHECK(s.recoveredTruncatedBytes() == 10);
         CHECK(fs::file_size(path) == cleanSize);
         CHECK(fs::exists(s.recoveryEvidence()) && fs::file_size(s.recoveryEvidence()) == 10);
@@ -270,7 +277,7 @@ void testCrashReplayIdempotency() {
     const auto damagedSize = fs::file_size(path);
     bool threw = false;
     try {
-        Store s({path, true});
+        Store s(at(path, true));
     } catch (const JournalError&) {
         threw = true;
     }
@@ -278,7 +285,7 @@ void testCrashReplayIdempotency() {
     CHECK(fs::file_size(path) == damagedSize);
     // Explicit operator repair moves the damaged final record to an evidence file.
     {
-        StoreOptions o{path, true};
+        StoreOptions o = at(path, true);
         o.repairCorruptTail = true;
         Store s(o);
         CHECK(s.recoveredTruncatedBytes() > 0);
@@ -292,10 +299,10 @@ void testCrashReplayIdempotency() {
     {
         std::uint64_t first = 0;
         {
-            Store x({path, true});
+            Store x(at(path, true));
             first = x.digest();
         }
-        Store y({path, true});           // one writer at a time: replays run in sequence
+        Store y(at(path, true));           // one writer at a time: replays run in sequence
         CHECK(y.digest() == first);      // two replays of the same journal agree
         CHECK(first != digest);          // m4 was removed by the explicit repair above
     }
@@ -305,7 +312,7 @@ void testCrashReplayIdempotency() {
 void testInteriorCorruptionFailsClosed() {
     const auto path = tempJournal("interior");
     {
-        Store s({path, false});
+        Store s(at(path, false));
         seed(s);
         CHECK(put(s, ev("m3", "main", {"m2"}, EventKind::Message, Human, "middle record")) == Status::Ok);
         CHECK(put(s, ev("m4", "main", {"m3"}, EventKind::Message, Human, "acknowledged later")) == Status::Ok);
@@ -325,7 +332,7 @@ void testInteriorCorruptionFailsClosed() {
     }
     bool threw = false;
     try {
-        Store s({path, false});
+        Store s(at(path, false));
     } catch (const JournalError& e) {
         threw = true;
         CHECK(e.offset > 0);
@@ -358,12 +365,12 @@ void testWriteFailureDoesNotPoisonJournal() {
     const auto path = tempJournal("iofail");
     std::uintmax_t good = 0;
     {
-        Store s({path, false});
+        Store s(at(path, false));
         seed(s);
         good = fs::file_size(path);
     }
     {
-        StoreOptions o{path, false};
+        StoreOptions o = at(path, false);
         o.testWriteLimit = good + 7; // next record is cut after 7 bytes
         Store s(o);
         CHECK(put(s, ev("m3", "main", {"m2"}, EventKind::Message, Human, "lost")) == Status::IoError);
@@ -375,13 +382,13 @@ void testWriteFailureDoesNotPoisonJournal() {
         CHECK(fs::file_size(path) == good);
     }
     {
-        Store s({path, false}); // must open cleanly: no partial frame behind live data
+        Store s(at(path, false)); // must open cleanly: no partial frame behind live data
         CHECK(s.recoveredTruncatedBytes() == 0);
         CHECK(s.size() == 5);
         CHECK(put(s, ev("m3", "main", {"m2"}, EventKind::Message, Human, "retry")) == Status::Ok);
     }
     {
-        Store s({path, false});
+        Store s(at(path, false));
         CHECK(s.event({"m3"}).has_value() && s.event({"m3"})->payload == "retry");
     }
     fs::remove(path);
@@ -414,7 +421,7 @@ void testDamagedLengthFailsClosed() {
     const auto path = tempJournal("length");
     std::uint64_t m1Offset = 0;
     {
-        Store s({path, true});
+        Store s(at(path, true));
         CHECK(put(s, ev("root", "main", {}, EventKind::Root, Human)) == Status::Ok);
         CHECK(put(s, ev("m1", "main", {"root"}, EventKind::Message, Human, "one")) == Status::Ok);
         CHECK(put(s, ev("m2", "main", {"m1"}, EventKind::Message, Human, "two")) == Status::Ok);
@@ -429,7 +436,7 @@ void testDamagedLengthFailsClosed() {
     }
     bool threw = false;
     try {
-        Store s({path, true});
+        Store s(at(path, true));
     } catch (const JournalError& e) {
         threw = true;
         CHECK(e.offset == m1Offset);
@@ -443,13 +450,13 @@ void testTornBodyIsTruncatedWithEvidence() {
     const auto path = tempJournal("tornbody");
     std::uint64_t m3Offset = 0;
     {
-        Store s({path, true});
+        Store s(at(path, true));
         seed(s);
         CHECK(put(s, ev("m3", "main", {"m2"}, EventKind::Message, Human, "partially written")) == Status::Ok);
         m3Offset = s.event({"m3"})->journalOffset;
     }
     fs::resize_file(path, m3Offset + 16 + 5); // verified header, body cut short
-    Store s({path, true});
+    Store s(at(path, true));
     CHECK(s.recoveredTruncatedBytes() == 21);
     CHECK(fs::file_size(path) == m3Offset);
     CHECK(!s.event({"m3"}).has_value() && s.size() == 5);
@@ -461,11 +468,11 @@ void testTornBodyIsTruncatedWithEvidence() {
 void testSingleWriterAcrossHandlesAndProcesses() {
     const auto path = tempJournal("writer");
     {
-        Store first({path, false});
+        Store first(at(path, false));
         seed(first);
         bool threw = false;
         try {
-            Store second({path, false});
+            Store second(at(path, false));
         } catch (const JournalError&) {
             threw = true;
         }
@@ -474,7 +481,7 @@ void testSingleWriterAcrossHandlesAndProcesses() {
         const pid_t child = ::fork();
         if (child == 0) {
             try {
-                Store other({path, false});
+                Store other(at(path, false));
                 std::_Exit(0); // opened: lock not enforced across processes
             } catch (const JournalError&) {
                 std::_Exit(3);
@@ -487,14 +494,14 @@ void testSingleWriterAcrossHandlesAndProcesses() {
         CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 3);
         CHECK(put(first, ev("m3", "main", {"m2"}, EventKind::Message, Human)) == Status::Ok);
     }
-    Store after({path, false}); // lock released when the first writer closed
+    Store after(at(path, false)); // lock released when the first writer closed
     CHECK(after.size() == 6);
     fs::remove(path);
 }
 
 void testEventKindDomainAtSubmit() {
     const auto path = tempJournal("kind");
-    Store s({path, false});
+    Store s(at(path, false));
     seed(s);
     const auto size = fs::file_size(path);
     auto bad = ev("bad", "main", {"m2"}, static_cast<EventKind>(255), Human);
@@ -508,7 +515,7 @@ void testEventKindDomainAtSubmit() {
 void testEvidenceIsNeverOverwritten() {
     const auto path = tempJournal("evidence");
     {
-        Store s({path, false});
+        Store s(at(path, false));
         seed(s);
     }
     auto appendTail = [&](const std::string& text) {
@@ -522,12 +529,12 @@ void testEvidenceIsNeverOverwritten() {
     fs::path first, second;
     appendTail("FIRST-TORN");
     {
-        Store s({path, false});
+        Store s(at(path, false));
         first = s.recoveryEvidence();
     }
     appendTail("SECOND"); // a second torn tail at the same offset
     {
-        Store s({path, false});
+        Store s(at(path, false));
         second = s.recoveryEvidence();
     }
     CHECK(first != second);
