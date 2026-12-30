@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Exodex · Cognitive Disk</title>
+<style>
+:root{color-scheme:dark;--bg:#101317;--panel:#191e25;--line:#303942;--ink:#e6edf1;--muted:#98a7b4;--accent:#62d9ad}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,sans-serif}header{padding:24px 32px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:16px}h1{font-size:22px;margin:0;letter-spacing:-.4px}h2{font-size:16px;margin:0 0 12px}p{margin:4px 0;color:var(--muted)}main{max-width:1450px;margin:auto;padding:24px 32px;display:grid;grid-template-columns:1fr minmax(280px,.7fr);gap:20px}.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px;min-width:0}.wide{grid-column:1/-1}.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.pill{color:var(--accent);font-size:12px}.muted{color:var(--muted);font-size:12px;overflow-wrap:anywhere}.message{border-top:1px solid var(--line);padding:12px 0;white-space:pre-wrap;overflow-wrap:anywhere}.answer{margin-top:10px;background:#11191b;border-left:3px solid var(--accent);padding:10px;white-space:pre-wrap}.list{max-height:370px;overflow:auto}.ability{padding:10px;border:1px solid var(--line);border-radius:8px;overflow-wrap:anywhere}#abilities{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}.command{border-top:1px solid var(--line);padding:8px 0;overflow-wrap:anywhere}.ok{color:var(--accent)}.error{color:#ff8585}textarea{width:100%;resize:vertical;min-height:80px;border:1px solid var(--line);border-radius:8px;padding:10px;background:#11161c;color:var(--ink);font:inherit;margin:8px 0}button{background:#28333c;color:var(--ink);border:1px solid #42505a;padding:8px 13px;border-radius:7px;cursor:pointer;font:inherit}button:hover{border-color:var(--accent)}button.primary{background:var(--accent);color:#0e241c;border-color:transparent;font-weight:600}button:disabled{opacity:.55;cursor:default}#notice{min-height:22px;color:var(--accent)}@media(max-width:800px){main{grid-template-columns:1fr;padding:16px}header{padding:16px}.wide{grid-column:auto}}
+</style>
+<header><div><h1>Exodex Cognitive Disk</h1><p id="root">Подключение…</p></div><div><span class="pill" id="connection">Локальный экземпляр</span><p id="provider-model" class="muted"></p></div></header>
+<main>
+<section class="panel"><h2>Сообщения</h2><div class="list" id="messages"></div><textarea id="message" maxlength="4096" placeholder="Напиши сообщение…"></textarea><button class="primary" id="send">Сохранить сообщение</button><p>Чтобы получить ответ отдельного агента Codex, нажми «Спросить Codex» у сообщения. Это расходует лимит твоего аккаунта.</p><div id="notice" role="status"></div></section>
+<section class="panel"><h2>Знания</h2><div class="muted" id="layout-info"></div><div id="abilities"></div><div class="row" style="margin-top:12px"><button id="demo">Обучить на демо</button><button id="refresh">Обновить</button></div></section>
+<section class="panel"><h2>Очередь команд</h2><div class="list" id="commands"></div></section>
+<section class="panel"><h2>Командный интерфейс</h2><p>Разрешённые команды: ping, demo, learn, reply, codex, prepare, qualify. Никаких shell-команд.</p><textarea id="command" spellcheck="false" rows="6">EXODEX-COMMAND-1
+ping
+
+</textarea><button id="queue" class="primary">Поставить в очередь</button><p>Для learn: строка learn, табуляция, бюджет, пустая строка и проверяемый план. prepare принимает спецификацию с независимыми примерами; qualify проверяет предложение перед записью навыка. Ответы и команды сохраняются локально.</p></section>
+</main>
+<script type="module">
+const $=id=>document.getElementById(id), magic="EXODEX-COMMAND-1\n";
+let frontier=null,verify=null,last="";
+try{const e=await import("/engine.js"),v=await import("/verify.js");frontier=e.createFrontier(42);verify=v.verifyLayout}catch{}
+const elt=(tag,content,cls)=>{const n=document.createElement(tag);if(content!==undefined)n.textContent=content;if(cls)n.className=cls;return n};
+function note(s){$("notice").textContent=s}
+async function post(path,body){const r=await fetch(path,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8","X-Exodex-Local":"1"},body});if(!r.ok)throw Error(await r.text());return r.json()}
+async function queue(body){try{const r=await post("/api/command",body);note("В очереди: "+r.id);last="";await update()}catch(e){note(e.message)}}
+function button(text,action){const b=elt("button",text);b.onclick=action;return b}
+async function update(){try{const r=await fetch("/api/state",{cache:"no-store"});if(!r.ok)throw Error(await r.text());const raw=await r.text();$("connection").textContent="Локальный экземпляр · online";if(raw===last)return;last=raw;const s=JSON.parse(raw);$("provider-model").textContent=s.provider_model?"Codex · "+s.provider_model:"Модель Codex не выбрана";$("root").textContent=s.root;$("messages").replaceChildren();const asked=new Set(s.commands.filter(c=>c.kind==="codex").map(c=>c.id));
+for(const m of s.messages){const d=elt("div",undefined,"message");d.append(elt("div",m.id,"muted"),elt("div",m.text));if(m.reply!==null){d.append(elt("div",m.reply,"answer"));if(m.task&&!s.commands.some(c=>c.id==="qualify-"+m.id))d.append(button("Проверить и обучить",()=>{if(confirm("Проверить предложение по исходному заданию и сохранить только прошедшую способность?"))queue(magic+"qualify\t"+m.id+"\n\n")}));}else if(asked.has("codex-"+m.id))d.append(elt("p","Запрос Codex зарегистрирован"));else if(s.provider_model)d.append(button("Спросить Codex",()=>{if(confirm("Отправить один запрос через авторизованный Codex CLI? Это расходует лимит аккаунта."))queue(magic+"codex\t"+m.id+"\n\n")}));else d.append(elt("p","Выбери доступную модель командой disk-provider."));$("messages").append(d)}
+if(!s.messages.length)$("messages").append(elt("p","Пока нет сообщений."));
+const items=s.registry.items;let order=items.map(x=>({id:x.id,span:1}));let label="Детерминированный список";
+if(frontier&&verify){const v=verify(items,frontier.layout(items,"abilities",2),2);if(v.fixes===0&&v.out.length===items.length){order=v.out;label="Frontear · проверенная нейрораскладка";}}
+$("layout-info").textContent=label;$("abilities").replaceChildren();for(const p of order){const x=items.find(i=>i.id===p.id);if(!x)continue;const d=elt("div",undefined,"ability");d.style.gridColumn="span "+p.span;d.append(elt("div",x.tag==="metrics"?"Способностей":x.id,"muted"),elt("strong",String(x.value)));$("abilities").append(d)}
+$("commands").replaceChildren();for(const c of [...s.commands].reverse()){const d=elt("div",undefined,"command");d.append(elt("strong",c.kind+" · "+c.status,c.status),elt("div",c.id,"muted"),elt("div",c.detail,"muted"));$("commands").append(d)}if(!s.commands.length)$("commands").append(elt("p","Очередь пуста."));
+}catch(e){$("connection").textContent="Нет связи";note(e.message)}}
+$("send").onclick=async()=>{try{const m=$("message").value;const r=await post("/api/message",m);$("message").value="";note("Сообщение сохранено: "+r.id);last="";await update()}catch(e){note(e.message)}};
+$("queue").onclick=()=>{const body=$("command").value;if(/^EXODEX-COMMAND-1\r?\ncodex\t/.test(body)&&!confirm("Отправить один запрос Codex?"))return;queue(body)};
+$("demo").onclick=()=>queue(magic+"demo\n\n");
+$("refresh").onclick=()=>{last="";update()};
+await update();setInterval(update,1000);
+</script></html>
